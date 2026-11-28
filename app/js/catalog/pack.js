@@ -887,6 +887,8 @@ function preparePackPreviewIntelligence() {
       packData.tracks.forEach((track) => {
         const preview = previewByTrack.get(String(track.id));
         if (!preview) return;
+        // The signed derivative describes the previous metadata; discard it after analysis.
+        delete track.sonaraPreviewUrl;
         track.previewStart = Number(preview.previewStart || 0);
         track.previewDuration = Number(preview.previewDuration || PACK_PREVIEW_DURATION);
         track.previewAnalysisVersion = Number(preview.previewAnalysisVersion || 0);
@@ -1039,13 +1041,36 @@ function setupPackPreviewPlayer() {
   const root = ensurePackPreviewPlayerMarkup();
   const audio = new Audio();
   audio.preload = "auto";
+  const failedEdgeUrls = new Set();
+  function edgePreviewUrl(track) {
+    try {
+      if (!["https://sonarapack.com", "https://www.sonarapack.com"].includes(window.location.origin)) return "";
+      const url = new URL(track?.sonaraPreviewUrl || "");
+      const exp = Number(url.searchParams.get("exp"));
+      if (url.origin !== "https://sonara-audio-main.luca-dida17.workers.dev" ||
+          !/^\/preview\/[a-f0-9]{64}$/.test(url.pathname) ||
+          !/^[a-f0-9]{64}$/.test(url.searchParams.get("sig") || "") ||
+          !Number.isSafeInteger(exp) || exp <= Math.floor(Date.now()/1000) + 45 ||
+          failedEdgeUrls.has(url.href)) return "";
+      return url.href;
+    } catch { return ""; }
+  }
+  function previewSource(track) {
+    const id = track?.sourcePackId || packData?.id;
+    return edgePreviewUrl(track) || (id
+      ? `${API_URL}/api/media/preview/${encodeURIComponent(id)}/${encodeURIComponent(track.id || "single")}`
+      : getFilePath(track.audioName || track.audio));
+  }
+  function isEdgeSource(source) {
+    return typeof source === "string" && source.startsWith("https://sonara-audio-main.luca-dida17.workers.dev/preview/");
+  }
   // Warm only the first (or deep-linked) preview. Reusing the SAME Audio element
   // avoids a second request when the user clicks Play, without autoplaying.
   // Browsers may ignore this hint on data-saver/mobile networks.
   const initialTrack = tracks.find((item) => String(item.id) === String(trackId || "")) || tracks[0];
   const warmPackId = initialTrack?.sourcePackId || packData?.id;
   if (warmPackId && initialTrack?.id && navigator.connection?.saveData !== true) {
-    audio.src = `${API_URL}/api/media/preview/${encodeURIComponent(warmPackId)}/${encodeURIComponent(initialTrack.id)}`;
+    audio.src = previewSource(initialTrack);
   }
   packPreviewAudio = audio;
   packPreviewState = null;
@@ -1067,7 +1092,7 @@ function setupPackPreviewPlayer() {
     }).then(response => response.body?.cancel?.()).catch(() => {});
   }
   if (warmPackId && initialTrack?.id) {
-    const initialPreviewUrl = `${API_URL}/api/media/preview/${encodeURIComponent(warmPackId)}/${encodeURIComponent(initialTrack.id)}`;
+    const initialPreviewUrl = previewSource(initialTrack);
     window.setTimeout(() => {
       // Native preload is preferred. Only fall back to a tiny Range request
       // if the browser did not start loading and the user has not pressed Play.
@@ -1228,6 +1253,16 @@ function setupPackPreviewPlayer() {
     return "Le son n'a pas pu être chargé. Réessaie ; si le problème persiste, le fichier ou le serveur audio est indisponible.";
   }
 
+  function retryLegacyPreview(requestId) {
+    if (requestId !== previewRequestId || !packPreviewState ||
+        packPreviewAudio !== audio || !isEdgeSource(audio.src) || failedEdgeUrls.has(audio.src)) return false;
+    failedEdgeUrls.add(audio.src);
+    clearPlaybackTimer();
+    // Never auto-resume after switching away from the page.
+    selectTrack(packPreviewState.trackIndex, { autoplay: !document.hidden });
+    return true;
+  }
+
   function showPreviewError(error) {
     audio.pause();
     syncPlayButtons();
@@ -1246,7 +1281,7 @@ function setupPackPreviewPlayer() {
     playbackTimer = window.setTimeout(() => {
       playbackTimer = null;
       if (requestId === previewRequestId && audio.readyState < 3) {
-        showPreviewError(new Error("Audio loading timeout"));
+        if (!retryLegacyPreview(requestId)) showPreviewError(new Error("Audio loading timeout"));
       }
     }, 15000);
     try {
@@ -1254,11 +1289,11 @@ function setupPackPreviewPlayer() {
       playback?.catch?.((error) => {
         if (requestId !== previewRequestId || error?.name === "AbortError") return;
         clearPlaybackTimer();
-        showPreviewError(error);
+        if (error?.name === "NotAllowedError" || !retryLegacyPreview(requestId)) showPreviewError(error);
       });
     } catch (error) {
       clearPlaybackTimer();
-      showPreviewError(error);
+      if (error?.name === "NotAllowedError" || !retryLegacyPreview(requestId)) showPreviewError(error);
     }
   }
 
@@ -1273,11 +1308,7 @@ function setupPackPreviewPlayer() {
     // Pack page = preview only, even for a signed-in buyer entitled to the full song.
     // The protected endpoint exports the artist-selected 30 s passage with 5 s
     // fade-in and 5 s fade-out; library playback keeps the untouched master.
-    const previewPackId = track.sourcePackId || packData?.id;
-    const previewTrackId = track.id || "single";
-    const source = previewPackId
-      ? `${API_URL}/api/media/preview/${encodeURIComponent(previewPackId)}/${encodeURIComponent(previewTrackId)}`
-      : getFilePath(track.audioName || track.audio);
+    const source = previewSource(track);
     if (!source) {
       showPreviewError(new Error("Missing preview URL"));
       return;
@@ -1285,7 +1316,7 @@ function setupPackPreviewPlayer() {
 
     // The server's /api/media/preview is already a clipped 30-second MP3.
     // Seeking previewStart again would jump outside that short file.
-    const serverClipped = /\/api\/media\/preview\//.test(source);
+    const serverClipped = isEdgeSource(source) || /\/api\/media\/preview\//.test(source);
     const requestedDuration = Math.min(
       PACK_PREVIEW_DURATION,
       Math.max(1, Number(track.previewDuration) || PACK_PREVIEW_DURATION)
@@ -1352,7 +1383,7 @@ function setupPackPreviewPlayer() {
     if (nextTrack?.id && nextPackId) {
       window.setTimeout(() => {
         if (requestId !== previewRequestId || audio.paused) return;
-        warmPreviewUrl(`${API_URL}/api/media/preview/${encodeURIComponent(nextPackId)}/${encodeURIComponent(nextTrack.id)}`);
+        warmPreviewUrl(previewSource(nextTrack));
       }, 350);
     }
 
@@ -1366,7 +1397,15 @@ function setupPackPreviewPlayer() {
     }
 
     if (!audio.paused) {
+      ++previewRequestId;
+      clearPlaybackTimer();
       audio.pause();
+      return;
+    }
+
+    // A paused preview may outlive its short capability; use the protected legacy route.
+    if (isEdgeSource(audio.src) && !edgePreviewUrl(currentTrack())) {
+      selectTrack(packPreviewState.trackIndex, { autoplay: true });
       return;
     }
 
@@ -1374,9 +1413,7 @@ function setupPackPreviewPlayer() {
       audio.currentTime = packPreviewState.start;
     }
 
-    audio.play().catch((error) => {
-      if (error?.name !== "AbortError") showPreviewError(error);
-    });
+    beginPreviewPlayback(previewRequestId);
   }
 
   async function finishCurrentPreview() {
@@ -1421,7 +1458,7 @@ function setupPackPreviewPlayer() {
   audio.addEventListener("playing", clearPlaybackTimer);
   audio.addEventListener("error", () => {
     clearPlaybackTimer();
-    if (packPreviewState) showPreviewError(audio.error);
+    if (packPreviewState && audio.error && !retryLegacyPreview(previewRequestId)) showPreviewError(audio.error);
   });
   audio.addEventListener("play", () => {
     syncPlayButtons();

@@ -63,9 +63,14 @@ function findAudioByKey(packs, key) {
   }
   return null;
 }
+function preparedPreviewKey(source, track) {
+  const start=Math.max(0,Number.isFinite(Number(track.previewStart)) ? Number(track.previewStart) : 0);
+  const duration=Math.max(1,Math.min(30,Number(track.previewDuration)||30));
+  return crypto.createHash("sha256").update(JSON.stringify([source,track.originalFileHash || "",start,duration,"5s-fade-v1-loudnorm-16"])).digest("hex");
+}
 function createPrivateMedia({
   readPacks, getInput, sendOriginal, getAuthenticated, getAccountById,
-  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview
+  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview, signPreview
 }) {
   const tickets = new Map();
   const previewCache = new Map();
@@ -85,9 +90,16 @@ function createPrivateMedia({
       const withAudio = tracks.map(item => {
         const track = { ...item };
         delete track.rightsInfo;
+        delete track.sonaraPreviewUrl;
         const source = normalizedKey(track.audioName || track.audio || "");
         if (!source) return track;
         const preview = `/api/media/preview/${encodeURIComponent(pack.id)}/${encodeURIComponent(track.id || "single")}`;
+        // Only the requested, publicly approved pack receives edge capabilities.
+        // Existing full-audio tickets and legacy preview paths stay unchanged.
+        if (typeof signPreview === "function" && isApproved(pack) &&
+            String(req?.query?.packId || "") === String(pack.id)) {
+          track.sonaraPreviewUrl = signPreview(preparedPreviewKey(source, track));
+        }
         if (identity && purchased(identity.account, pack, track)) {
           const ticket = crypto.randomBytes(28).toString("base64url");
           // Bind the native-audio capability to the creating server session.
@@ -127,7 +139,7 @@ function createPrivateMedia({
       if(!entry || !isApproved(entry.pack) || !entry.source) return res.status(404).json({success:false,code:"PREVIEW_NOT_FOUND"});
       const start=Math.max(0,Number.isFinite(Number(entry.track.previewStart)) ? Number(entry.track.previewStart) : 0);
       const duration=Math.max(1,Math.min(30,Number(entry.track.previewDuration)||30));
-      const key=crypto.createHash("sha256").update(JSON.stringify([entry.source,entry.track.originalFileHash || "",start,duration,"5s-fade-v1-loudnorm-16"])).digest("hex");
+      const key=preparedPreviewKey(entry.source, entry.track);
       const now=Date.now();
       const cached=previewCache.get(key);
       if (cached && cached.expiresAt > now && fs.existsSync(cached.file)) {

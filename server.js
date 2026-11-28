@@ -10,6 +10,7 @@ const {
 } = require("./backend/security/account-security");
 const { installApiHardening } = require("./backend/security/api-hardening");
 const { createPrivateMedia } = require("./backend/security/private-media");
+const { createMainPreviewSigner } = require("./backend/security/sonara-audio-main");
 const {
   registerArtistLegalIdentityRoutes,
   artistLegalSummary,
@@ -732,6 +733,7 @@ function pipeMainAudio(body, res) {
 // Public previews are server-side 30-second exports. Full audio gets a short-lived
 // capability URL only when the authenticated account has acquired that content.
 const mediaSafety = createPrivateMedia({
+  signPreview: createMainPreviewSigner(),
   readPacks: async () => packsCollection.find({}).toArray(),
   readPack: async (id) => packsCollection.findOne({ id: String(id) }),
   getInput: async (key, target) => downloadPackR2File(key, target),
@@ -5389,6 +5391,7 @@ app.get("/api/packs/pending", async (req, res) => {
 
 app.get("/api/packs", async (req, res) => {
   try {
+    if (req.query.packId && process.env.AUDIO_SONARA_ENABLED === "true") res.setHeader("Cache-Control", "private, no-store");
     const [approvedPacks, catalogueContext] = await Promise.all([
       packsCollection
         .find({
