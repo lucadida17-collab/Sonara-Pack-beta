@@ -44,6 +44,8 @@ if (!currentUser) {
 
 
 let selectedDownload = null;
+let authorizedFileUrl = "";
+let downloadStarted = false;
 
 const isMobile =
   window.innerWidth <= 768 ||
@@ -92,7 +94,7 @@ function renderError(message) {
       <div class="download-desktop-card">
         <p class="download-kicker">SONARA PACK</p>
         <h1 class="download-title">Téléchargement impossible</h1>
-        <p class="download-text">${message}</p>
+        <p class="download-text">${String(message).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;", "'":"&#39;"})[c])}</p>
         <button class="download-home-button">Retour à l’accueil</button>
       </div>
     </section>
@@ -108,17 +110,10 @@ function renderError(message) {
 
 async function downloadFile() {
   try {
-    const userId = getCurrentUserId();
-    if (!userId || !packId) throw new Error("Compte ou pack manquant.");
-    const response = await fetch(`${API_URL}/api/downloads/prepare`, {
-      method: "POST",
-      headers: {"Content-Type":"application/json", "Accept":"application/json"},
-      body: JSON.stringify({userId,packId,trackId:trackId||null})
-    });
-    const data = await readJsonResponse(response);
-    if (!data.fileUrl || !String(data.fileUrl).startsWith("/api/downloads/file/")) throw new Error("Lien de téléchargement invalide.");
+    if (!authorizedFileUrl || downloadStarted) throw new Error("Accès au téléchargement refusé.");
+    downloadStarted = true;
     const link = document.createElement("a");
-    link.href = `${API_URL}${data.fileUrl}`;
+    link.href = `${API_URL}${authorizedFileUrl}`;
     link.download = `${selectedDownload?.title || "sonara-pack"}.zip`;
     document.body.appendChild(link);
     link.click();
@@ -226,33 +221,13 @@ function hasDownloadAccess(profile) {
   return ownsWholePack;
 }
 
-async function confirmStripePurchase() {
-  const sessionId = params.get("session_id");
-
-  if (!sessionId) return;
-
-  const response = await fetch(`${API_URL}/api/stripe/confirm-checkout-session`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      sessionId,
-      userId: getCurrentUserId()
-    })
-  });
-
-  await readJsonResponse(response);
-}
-
 async function loadDownloadData() {
-  renderLayout();
-
   try {
     if (!currentUser) {
       throw new Error("Reconnecte-toi pour accéder à ce téléchargement.");
     }
 
+    authorizedFileUrl = await window.SonaraDownloadEntry.take();
     const response = await fetch(`${API_URL}/api/packs`);
     const packs = await readJsonResponse(response);
     const selectedPack = packs.find((pack) => String(pack.id) === String(packId));
@@ -261,7 +236,6 @@ async function loadDownloadData() {
       throw new Error("Pack introuvable.");
     }
 
-    await confirmStripePurchase();
     const freshProfile = await refreshCurrentUser();
 
     if (!hasDownloadAccess(freshProfile)) {
@@ -276,6 +250,7 @@ async function loadDownloadData() {
       throw new Error("Fichier introuvable.");
     }
 
+    renderLayout();
     setDownloadAmbientCover(selectedPack);
 
     if (isMobile) {

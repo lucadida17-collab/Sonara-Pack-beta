@@ -182,6 +182,7 @@ async function createCheckoutSession() {
       throw new Error("Le lien de paiement Stripe reçu est invalide.");
     }
 
+    window.SonaraDownloadEntry.setCheckout(purchase, data.sessionId);
     sessionStorage.removeItem(PURCHASE_STORAGE_KEY);
     setProgress(100, "Session prête", "Redirection vers le paiement sécurisé Stripe…");
     await window.SonaraLoadingExperience?.waitMinimum?.(stripeLoadingStartedAt, STRIPE_MIN_LOADING_MS);

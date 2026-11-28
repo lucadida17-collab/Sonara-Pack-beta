@@ -720,17 +720,13 @@ async function shareLibraryPack(pack = {}, button = null) {
     await copyLibraryPackLink(pack, button);
 }
 
-function navigateToLibraryDownload(
-    downloadPage
-) {
-    const targetUrl =
-        createLibraryDownloadUrl({
-            downloadPage
-        });
-
-    window.location.assign(
-        targetUrl
-    );
+async function navigateToLibraryDownload(downloadPage) {
+    try {
+        await window.SonaraDownloadEntry.navigate(createLibraryDownloadUrl({ downloadPage }));
+    } catch (error) {
+        console.error("Téléchargement refusé :", error.message);
+        alert(libraryTranslate(error.message || "Téléchargement impossible"));
+    }
 }
 
 function getCurrentLibraryProfile() {

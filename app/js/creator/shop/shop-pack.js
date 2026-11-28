@@ -623,7 +623,8 @@ async function beginPurchase() {
       alert(data.message || data.error || shopT("Téléchargement impossible"));
       return;
     }
-    window.location.href = data.redirectUrl;
+    try { await window.SonaraDownloadEntry.navigate(data.redirectUrl); }
+    catch (error) { alert(shopT(error.message || "Téléchargement impossible")); }
     return;
   }
 

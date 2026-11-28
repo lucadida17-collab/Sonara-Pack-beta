@@ -5990,6 +5990,13 @@ app.post("/api/free-download-access", async (req, res) => {
     const { userId, packId, trackId, resourceId, licenseVersion, licenseId } =
       req.body || {};
 
+    if (!req.sonaraIdentity?.accountId || String(req.sonaraIdentity.accountId) !== String(userId || "")) {
+      return res.status(403).json({ success: false, code: "ACCOUNT_FORBIDDEN" });
+    }
+    if (trackId && resourceId) {
+      return res.status(400).json({ success: false, code: "DOWNLOAD_TARGET_INVALID" });
+    }
+
     if (!userId || !packId) {
       return res.status(400).json({
         success: false,
@@ -6213,6 +6220,13 @@ app.post("/api/downloads/prepare", async (req, res) => {
     const resourceId = String(req.body?.resourceId || "").trim();
     const acceptanceId = String(req.body?.acceptanceId || "").trim();
 
+    if (!req.sonaraIdentity?.accountId || String(req.sonaraIdentity.accountId) !== String(userId || "")) {
+      return res.status(403).json({ success: false, code: "ACCOUNT_FORBIDDEN" });
+    }
+    if (trackId && resourceId) {
+      return res.status(400).json({ success: false, code: "DOWNLOAD_TARGET_INVALID" });
+    }
+
     if (!userId || !packId) {
       return res
         .status(400)
@@ -6260,6 +6274,10 @@ app.post("/api/downloads/prepare", async (req, res) => {
       return res
         .status(404)
         .json({ success: false, message: "Pack introuvable." });
+
+    if (!commercialPolicy.canAccessContentType(pack.contentType)) {
+      return res.status(403).json({ success: false, code: "V1_FEATURE_LOCKED" });
+    }
 
     const ownsPack =
       Array.isArray(account.downloadedPacks) &&
@@ -6575,6 +6593,15 @@ app.post("/api/stripe/confirm-checkout-session", async (req, res) => {
       });
     }
 
+    if (req.body?.packId && ["packId", "trackId", "resourceId"].some(field =>
+      String(req.body[field] || "") !== String(session.metadata?.[field] || "")
+    )) {
+      return res.status(403).json({ success: false, code: "CHECKOUT_TARGET_MISMATCH" });
+    }
+    if (session.payment_status !== "paid") {
+      return res.status(403).json({ success: false, code: "PAYMENT_REQUIRED" });
+    }
+
     await founderFinance.assertCheckoutEnvironment(session);
     const fulfilled = await fulfillPaidStripeCheckout(session);
 
@@ -6586,6 +6613,7 @@ app.post("/api/stripe/confirm-checkout-session", async (req, res) => {
     return res.json({
       success: true,
       paymentStatus: session.payment_status,
+      acceptanceId: session.metadata?.licenseAcceptanceId || null,
       purchaseType: fulfilled.purchaseType,
       packId: fulfilled.packId,
       trackId: fulfilled.trackId,

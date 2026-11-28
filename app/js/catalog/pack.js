@@ -612,7 +612,7 @@ async function startStripePayment() {
         return;
       }
 
-      window.location.href = freeData.redirectUrl;
+      await window.SonaraDownloadEntry.navigate(freeData.redirectUrl);
       return;
     }
 
