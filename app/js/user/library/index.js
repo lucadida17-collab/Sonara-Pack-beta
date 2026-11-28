@@ -37,6 +37,42 @@ function setLibraryAmbientCover(item = null) {
 // cette page est active à l'écran (pas de lecture en arrière-plan).
 let libraryAudioInForeground = !document.hidden;
 let libraryCurrentAudioElement = null;
+const libraryPlayPending = new WeakMap();
+const libraryPlayIntent = new WeakMap();
+
+function setLibraryAudioLoading(audio, loading) {
+  if (!audio) return;
+  const row = audio.closest?.(".track-row, .track-row-mobile");
+  row?.classList.toggle("is-audio-loading", loading);
+  row?.setAttribute("aria-busy", String(loading));
+  if (libraryCurrentAudioElement === audio) {
+    document.querySelectorAll(".mini-player-btn, .grand-player-play").forEach(btn => {
+      btn.classList.toggle("is-audio-loading", loading);
+      btn.setAttribute("aria-busy", String(loading));
+    });
+  }
+}
+function stopLibraryAudioIntent(audio) {
+  if (!audio) return;
+  audio.dataset.sonaraStopped = "1";
+  libraryPlayIntent.delete(audio);
+  libraryPlayPending.delete(audio);
+  setLibraryAudioLoading(audio, false);
+}
+// Native media events distinguish actual buffering from an ordinary pause.
+for (const name of ["waiting", "stalled", "playing", "pause", "ended", "error", "timeupdate"]) {
+  document.addEventListener(name, event => {
+    const audio = event.target;
+    if (!(audio instanceof HTMLMediaElement) || audio !== libraryCurrentAudioElement) return;
+    if (name === "waiting" || name === "stalled") {
+      if (!audio.paused && audio.readyState < 3 && audio.dataset.sonaraStopped !== "1") setLibraryAudioLoading(audio, true);
+    } else if (name === "pause" && audio.paused && !audio.error && !libraryAudioRepairs.has(audio)) {
+      stopLibraryAudioIntent(audio);
+    } else if (name !== "pause" && (name !== "timeupdate" || (!audio.paused && audio.readyState >= 3))) {
+      setLibraryAudioLoading(audio, false);
+    }
+  }, true);
+}
 
 function canPlayLibraryAudioInForeground() {
   return libraryAudioInForeground && !document.hidden;
@@ -48,7 +84,7 @@ function pauseLibraryAudioInBackground() {
   const audios = new Set(document.querySelectorAll("audio"));
   if (libraryCurrentAudioElement) audios.add(libraryCurrentAudioElement);
   audios.forEach((audio) => {
-    audio.dataset.sonaraStopped = "1";
+    stopLibraryAudioIntent(audio);
     if (!audio.paused) audio.pause();
   });
 }
@@ -73,14 +109,15 @@ document.addEventListener("keydown", allowLibraryAudioWhenVisible, true);
 document.addEventListener("play", (event) => {
   const audio = event.target;
   if (!canPlayLibraryAudioInForeground() && audio instanceof HTMLMediaElement) {
-    audio.dataset.sonaraStopped = "1";
+    stopLibraryAudioIntent(audio);
     audio.pause();
   }
 }, true);
 
 // Keep the Library player honest: never claim playback succeeded until
-// the browser's `play` event fires. Network/media errors are surfaced to users.
+// the browser's `playing` event fires. Network/media errors are surfaced to users.
 function reportLibraryAudioError(audio, error) {
+  setLibraryAudioLoading(audio, false);
   console.warn("Sonara Library audio indisponible :", error);
   audio?.closest(".track-row, .track-row-mobile")?.classList.remove("is-playing");
   audio?.closest(".track-row, .track-row-mobile")?.classList.add("is-paused");
@@ -100,25 +137,83 @@ function reportLibraryAudioError(audio, error) {
   reportLibraryAudioError.hideTimeout = setTimeout(() => alert.remove(), 5500);
 }
 
+// MAIN only: never accept a raw/private object URL or a preview as full audio.
+function libraryEdgeUrl(track, minSeconds = 15) {
+  try {
+    if (!["https://sonarapack.com", "https://www.sonarapack.com"].includes(window.location.origin)) return "";
+    const url = new URL(track?.sonaraFullUrl || "");
+    const exp = Number(url.searchParams.get("exp"));
+    if (url.origin !== "https://sonara-audio-main.luca-dida17.workers.dev" ||
+        !/^\/full\/[A-Za-z0-9_-]{38,1000}$/.test(url.pathname) ||
+        !Number.isSafeInteger(exp) || exp <= Math.floor(Date.now()/1000) + minSeconds) return "";
+    return url.href;
+  } catch { return ""; }
+}
+function libraryIsEdgeSource(source) {
+  return /^https:\/\/sonara-audio-main\.luca-dida17\.workers\.dev\/full\/[A-Za-z0-9_-]+\?exp=\d+$/.test(String(source || ""));
+}
+function libraryFullTicket(track) {
+  const source = String(track?.audioName || track?.audio || "");
+  return /^\/api\/media\/full\/[A-Za-z0-9_-]+$/.test(source) ? getFilePath(source) : "";
+}
+function libraryAudioAttributes(track) {
+  const fallback = libraryFullTicket(track);
+  const edge = fallback && libraryEdgeUrl(track);
+  const source = edge || getFilePath(track.audioName || track.audio);
+  return `src="${escapeLibraryHtml(source)}" data-sonara-full-fallback="${escapeLibraryHtml(fallback)}"`;
+}
+
 // A full-file ticket expires after 20 minutes. Safari's <audio> element
 // cannot send the bearer token, so a failed ticket needs a fresh catalogue
 // capability; NEVER replace purchased audio with a 30-second preview.
 const libraryAudioRepairs = new WeakMap();
 const libraryAudioLastRefresh = new WeakMap();
+const libraryEdgeResume = new WeakMap();
 
 async function recoverLibraryAudioFailure(audio, error) {
   if (!audio || !canPlayLibraryAudioInForeground() || audio.dataset.sonaraStopped === "1") return;
   if (error?.name === "AbortError") return;
   if (libraryAudioRepairs.has(audio)) return libraryAudioRepairs.get(audio);
 
+  const intent = libraryPlayIntent.get(audio);
+  const stillCurrent = () => libraryCurrentAudioElement === audio &&
+    libraryPlayIntent.get(audio) === intent && audio.isConnected &&
+    audio.dataset.sonaraStopped !== "1" && canPlayLibraryAudioInForeground();
+  if (!intent || !stillCurrent()) return;
+  setLibraryAudioLoading(audio, true);
   const attempt = (async () => {
     const row = audio.closest?.(".track-row, .track-row-mobile");
     const packId = String(row?.dataset?.packId || "");
     const trackId = String(row?.dataset?.trackId || "");
-    const source = String(audio.currentSrc || audio.getAttribute("src") || "");
+    let source = String(audio.currentSrc || audio.getAttribute("src") || "");
     let status = null;
     let contentType = null;
     let resolution = "not-a-full-ticket";
+
+    // On an edge failure at startup use the existing protected ticket once.
+    // Never replay an interrupted track from zero or restart after the user paused.
+    if (libraryIsEdgeSource(source) && stillCurrent()) {
+      const fallback = audio.dataset.sonaraFullFallback || "";
+      if (fallback && /\/api\/media\/full\/[^/?]+$/.test(fallback) && !(audio.currentTime > 0.1) &&
+          libraryAudioLastRefresh.get(audio) !== intent) {
+        try {
+          audio.src = fallback;
+          source = fallback;
+          await audio.play();
+          return;
+        } catch (fallbackError) {
+          error = fallbackError;
+          // Continue through existing ticket renewal logic if the fallback expired.
+          if (!stillCurrent()) return;
+        }
+      } else {
+        if (stillCurrent()) {
+          if (audio.currentTime > 0.1) libraryEdgeResume.set(audio, audio.currentTime);
+          reportLibraryAudioError(audio, error);
+        }
+        return;
+      }
+    }
 
     // This bounded request reads at most two bytes, not the entire original.
     if (/\/api\/media\/full\/[^/?]+/.test(source)) {
@@ -136,10 +231,10 @@ async function recoverLibraryAudioFailure(audio, error) {
         resolution = "media-network-error";
       }
 
-      if (status === 403 && packId && trackId && libraryAudioLastRefresh.get(audio) !== source) {
-        libraryAudioLastRefresh.set(audio, source);
+      if (status === 403 && stillCurrent() && packId && trackId && libraryAudioLastRefresh.get(audio) !== intent && !(audio.currentTime > 0.1)) {
+        libraryAudioLastRefresh.set(audio, intent);
         try {
-          const response = await fetch(`${API_URL}/api/packs?packId=${encodeURIComponent(packId)}`, {
+          const response = await fetch(`${API_URL}/api/packs?packId=${encodeURIComponent(packId)}&sonaraLibrary=1`, {
             method: "GET",
             cache: "no-store",
             headers: { Accept: "application/json" }
@@ -156,9 +251,9 @@ async function recoverLibraryAudioFailure(audio, error) {
           if (!/\/api\/media\/full\/[^/?]+/.test(refreshedUrl) || refreshedUrl === source) {
             throw new Error("No renewed full-audio ticket");
           }
-          if (!audio.isConnected || audio.dataset.sonaraStopped === "1" || !canPlayLibraryAudioInForeground()) return;
-          audio.src = refreshedUrl;
-          audio.load();
+          if (!stillCurrent()) return;
+          audio.dataset.sonaraFullFallback = refreshedUrl;
+          audio.src = libraryEdgeUrl(track) || refreshedUrl;
           try {
             await audio.play();
             return;
@@ -179,19 +274,22 @@ async function recoverLibraryAudioFailure(audio, error) {
       mediaErrorCode: audio.error?.code ?? null,
       errorName: error?.name || null
     });
-    if (audio.isConnected && audio.dataset.sonaraStopped !== "1") {
+    if (stillCurrent()) {
       reportLibraryAudioError(audio, error);
     }
   })();
 
   libraryAudioRepairs.set(audio, attempt);
-  try { await attempt; } finally { libraryAudioRepairs.delete(audio); }
+  try { await attempt; } finally {
+    libraryAudioRepairs.delete(audio);
+    if (stillCurrent() && audio.paused) setLibraryAudioLoading(audio, false);
+  }
 }
 
 function startLibraryAudio(audio) {
   if (!audio) return;
   if (!canPlayLibraryAudioInForeground()) {
-    audio.dataset.sonaraStopped = "1";
+    stopLibraryAudioIntent(audio);
     audio.pause();
     return;
   }
@@ -201,16 +299,66 @@ function startLibraryAudio(audio) {
   }
   // Une ancienne piste peut survivre en mémoire après un changement de vue.
   if (libraryCurrentAudioElement && libraryCurrentAudioElement !== audio) {
-    libraryCurrentAudioElement.dataset.sonaraStopped = "1";
+    stopLibraryAudioIntent(libraryCurrentAudioElement);
     libraryCurrentAudioElement.pause();
   }
+  if (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended)) return;
   libraryCurrentAudioElement = audio;
+  const intent = {};
+  libraryPlayIntent.set(audio, intent);
+  setLibraryAudioLoading(audio, true);
   // Preserve the user gesture for immediate playback (no await before play).
   audio.dataset.sonaraStopped = "0";
+  const assignedSource = String(audio.getAttribute("src") || "");
+  const resumeAt = libraryEdgeResume.get(audio);
+  if (resumeAt > 0.1 && libraryIsEdgeSource(assignedSource)) {
+    const row = audio.closest?.(".track-row, .track-row-mobile");
+    const packId = String(row?.dataset?.packId || "");
+    const trackId = String(row?.dataset?.trackId || "");
+    const stillCurrent = () => libraryCurrentAudioElement === audio && libraryPlayIntent.get(audio) === intent &&
+      audio.dataset.sonaraStopped !== "1" && audio.isConnected && canPlayLibraryAudioInForeground();
+    const restore = (async () => {
+      try {
+        const catalogue = await fetchLibraryJson(`${API_URL}/api/packs?packId=${encodeURIComponent(packId)}&sonaraLibrary=1`, {headers:{Accept:"application/json"}});
+        const track = catalogue.find(p => String(p.id) === packId)?.tracks?.find(t => String(t.id) === trackId);
+        const fallback = libraryFullTicket(track);
+        if (!fallback) throw new Error("Autorisation audio indisponible");
+        if (!stillCurrent()) return;
+        audio.dataset.sonaraFullFallback = fallback;
+        const newSource = libraryEdgeUrl(track) || fallback;
+        await new Promise((resolve, reject) => {
+          const clean = () => { clearTimeout(timer); audio.removeEventListener("loadedmetadata", ready); audio.removeEventListener("error", failed); };
+          const ready = () => { clean(); resolve(); };
+          const failed = () => { clean(); reject(new Error("Métadonnées audio indisponibles")); };
+          const timer = setTimeout(failed, 10000);
+          audio.addEventListener("loadedmetadata", ready, {once:true});
+          audio.addEventListener("error", failed, {once:true});
+          audio.src = newSource;
+          audio.load();
+        });
+        if (!stillCurrent()) return;
+        audio.currentTime = Math.min(resumeAt, Number.isFinite(audio.duration) ? Math.max(0,audio.duration-0.1) : resumeAt);
+        libraryEdgeResume.delete(audio);
+        await audio.play();
+      } catch (error) { if (stillCurrent()) reportLibraryAudioError(audio,error); }
+    })();
+    libraryAudioRepairs.set(audio,restore);
+    restore.finally(() => { libraryAudioRepairs.delete(audio); if (stillCurrent() && audio.paused) setLibraryAudioLoading(audio,false); });
+    return restore;
+  }
+  if (libraryIsEdgeSource(assignedSource) && !(audio.currentTime > 0.1)) {
+    const fresh = libraryEdgeUrl({sonaraFullUrl:assignedSource});
+    if (!fresh && audio.dataset.sonaraFullFallback) audio.src = audio.dataset.sonaraFullFallback;
+  }
   try {
     const result = audio.play();
-    result?.catch?.((error) => {
+    libraryPlayPending.set(audio, intent);
+    Promise.resolve(result).catch(error => {
+      if (libraryPlayIntent.get(audio) !== intent) return;
       if (error?.name !== "AbortError") void recoverLibraryAudioFailure(audio, error);
+      else setLibraryAudioLoading(audio, false);
+    }).finally(() => {
+      if (libraryPlayPending.get(audio) === intent) libraryPlayPending.delete(audio);
     });
     return result;
   } catch (error) {
@@ -225,6 +373,11 @@ const LIBRARY_REQUEST_TIMEOUT = 20000;
 let libraryViewSequence = 0;
 
 function beginLibraryView() {
+    if (libraryCurrentAudioElement) {
+        stopLibraryAudioIntent(libraryCurrentAudioElement);
+        libraryCurrentAudioElement.pause();
+        libraryCurrentAudioElement = null;
+    }
     libraryViewSequence += 1;
     return libraryViewSequence;
 }
@@ -897,7 +1050,7 @@ async function loadLibrary() {
     try {
         const loadedPacks =
             await fetchLibraryJson(
-                `${API_URL}/api/packs`,
+                `${API_URL}/api/packs?sonaraLibrary=1`,
                 {
                     method: "GET",
                     headers: {
@@ -932,6 +1085,44 @@ async function loadLibrary() {
         );
     }
 }
+
+let libraryEdgeRefreshing = false;
+async function refreshLibraryEdgeCapabilities() {
+  if (document.hidden || libraryEdgeRefreshing || navigator.onLine === false ||
+      !packs.some(pack => (pack.tracks || []).some(track => track.sonaraFullUrl))) return;
+  libraryEdgeRefreshing = true;
+  try {
+    const updated = await fetchLibraryJson(`${API_URL}/api/packs?sonaraLibrary=1`, {headers:{Accept:"application/json"}});
+    if (!Array.isArray(updated)) return;
+    // Keep view metadata and current player state; update only audio capabilities.
+    const byId = new Map(updated.map(pack => [String(pack.id),pack]));
+    for (const pack of packs) {
+      const freshPack = byId.get(String(pack.id));
+      const freshTracks = new Map((freshPack?.tracks || []).map(track => [String(track.id),track]));
+      for (const track of pack.tracks || []) {
+        const next = freshTracks.get(String(track.id));
+        delete track.sonaraFullUrl;
+        if (next && libraryFullTicket(next)) {
+          track.audioName = next.audioName;
+          track.audio = next.audio;
+          if (next.sonaraFullUrl) track.sonaraFullUrl = next.sonaraFullUrl;
+        }
+      }
+    }
+    for (const audio of document.querySelectorAll(".track-row audio, .track-row-mobile audio")) {
+      const row = audio.closest(".track-row, .track-row-mobile");
+      const track = byId.get(String(row?.dataset.packId))?.tracks?.find(t => String(t.id) === String(row?.dataset.trackId));
+      const fallback = libraryFullTicket(track);
+      if (!fallback) continue;
+      audio.dataset.sonaraFullFallback = fallback;
+      if (audio === libraryCurrentAudioElement || !audio.paused || audio.currentTime > 0.1) continue;
+      const next = libraryEdgeUrl(track) || fallback;
+      if (audio.getAttribute("src") !== next) audio.src = next;
+    }
+  } catch { /* Leave existing playback alone on a weak connection. */ }
+  finally { libraryEdgeRefreshing = false; }
+}
+window.setInterval(refreshLibraryEdgeCapabilities, 180000);
 
 async function startLibraryPage() {
     if (!content) {
@@ -1661,7 +1852,7 @@ function renderDownloadedPack(packId) {
     <span></span>
     <span></span>
   </div>
-   <audio preload="none" class="track-audio" src="${getFilePath(track.audioName || track.audio)}"></audio> 
+   <audio preload="none" class="track-audio" ${libraryAudioAttributes(track)}></audio> 
     </div>
 
       <p class="track-title">${track.title}</p>
@@ -1710,7 +1901,7 @@ function renderDownloadedPack(packId) {
     <span></span>
   </div>
     
-    <audio preload="none" class="mobile-track-audio" src="${getFilePath(track.audioName || track.audio)}"></audio>
+    <audio preload="none" class="mobile-track-audio" ${libraryAudioAttributes(track)}></audio>
 
     </div>
 
@@ -1875,6 +2066,7 @@ function renderDownloadedPack(packId) {
     function playMobileTrack(row) {
         const audio = row.querySelector(".mobile-track-audio, .track-audio");
         if (!audio) return;
+        if (currentAudioMobile === audio && (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended))) return;
 
         // Si une autre track était active avant
         if (currentAudioMobile && currentAudioMobile !== audio) {
@@ -1887,7 +2079,7 @@ function renderDownloadedPack(packId) {
             currentGrandAudio = audio;
 
             // Puis on stop l'ancienne
-            oldAudio.dataset.sonaraStopped = "1";
+            stopLibraryAudioIntent(oldAudio);
             oldAudio.pause();
             oldAudio.currentTime = 0;
 
@@ -1910,7 +2102,8 @@ function renderDownloadedPack(packId) {
 
         updateMiniPlayer(row, audio);
 
-        audio.onplay = () => {
+        audio.onplaying = () => {
+            if (currentAudioMobile !== audio) return;
             row.classList.add("is-playing");
             row.classList.remove("is-paused");
             miniPlayerBtn.textContent = "❚❚";
@@ -1932,6 +2125,7 @@ function renderDownloadedPack(packId) {
         };
 
         audio.onended = () => {
+            if (currentAudioMobile !== audio) return;
             const index = trackRowsMobile.indexOf(row);
             const nextRow = trackRowsMobile[index + 1];
 
@@ -1968,11 +2162,12 @@ trackRowsMobile.forEach(row => {
 
         if (!currentAudioMobile || !currentRowMobile) return;
 
-        if (currentAudioMobile.paused) {
+        if (currentAudioMobile.paused && !libraryPlayPending.has(currentAudioMobile) && !libraryAudioRepairs.has(currentAudioMobile)) {
             startLibraryAudio(currentAudioMobile);
 
 
         } else {
+            stopLibraryAudioIntent(currentAudioMobile);
             currentAudioMobile.pause();
 
             currentRowMobile.classList.remove("is-playing");
@@ -2155,9 +2350,10 @@ trackRowsMobile.forEach(row => {
 
         if (!currentAudioMobile || !currentRowMobile) return;
 
-        if (currentAudioMobile.paused) {
+        if (currentAudioMobile.paused && !libraryPlayPending.has(currentAudioMobile) && !libraryAudioRepairs.has(currentAudioMobile)) {
             startLibraryAudio(currentAudioMobile);
         } else {
+            stopLibraryAudioIntent(currentAudioMobile);
             currentAudioMobile.pause();
         }
 
@@ -2380,7 +2576,7 @@ async function renderTrack() {
     <span></span>
     <span></span>
   </div>
-   <audio preload="none" class="track-audio" src="${getFilePath(track.audioName)}"></audio> 
+   <audio preload="none" class="track-audio" ${libraryAudioAttributes(track)}></audio> 
     </div>
 
       <p class="track-title">${track.title}</p>
@@ -2429,7 +2625,7 @@ async function renderTrack() {
     <span></span>
   </div>
     
-    <audio preload="none" class="mobile-track-audio" src="${getFilePath(track.audioName)}"></audio>
+    <audio preload="none" class="mobile-track-audio" ${libraryAudioAttributes(track)}></audio>
 
     </div>
 
@@ -2594,6 +2790,7 @@ async function renderTrack() {
     function playMobileTrack(row) {
         const audio = row.querySelector(".mobile-track-audio, .track-audio");
         if (!audio) return;
+        if (currentAudioMobile === audio && (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended))) return;
 
         // Si une autre track était active avant
         if (currentAudioMobile && currentAudioMobile !== audio) {
@@ -2606,7 +2803,7 @@ async function renderTrack() {
             currentGrandAudio = audio;
 
             // Puis on stop l'ancienne
-            oldAudio.dataset.sonaraStopped = "1";
+            stopLibraryAudioIntent(oldAudio);
             oldAudio.pause();
             oldAudio.currentTime = 0;
 
@@ -2629,7 +2826,8 @@ async function renderTrack() {
 
         updateMiniPlayer(row, audio);
 
-        audio.onplay = () => {
+        audio.onplaying = () => {
+            if (currentAudioMobile !== audio) return;
             row.classList.add("is-playing");
             row.classList.remove("is-paused");
             miniPlayerBtn.textContent = "❚❚";
@@ -2651,6 +2849,7 @@ async function renderTrack() {
         };
 
         audio.onended = () => {
+            if (currentAudioMobile !== audio) return;
             const index = trackRowsMobile.indexOf(row);
             const nextRow = trackRowsMobile[index + 1];
 
@@ -2687,11 +2886,12 @@ trackRowsMobile.forEach(row => {
 
         if (!currentAudioMobile || !currentRowMobile) return;
 
-        if (currentAudioMobile.paused) {
+        if (currentAudioMobile.paused && !libraryPlayPending.has(currentAudioMobile) && !libraryAudioRepairs.has(currentAudioMobile)) {
             startLibraryAudio(currentAudioMobile);
 
 
         } else {
+            stopLibraryAudioIntent(currentAudioMobile);
             currentAudioMobile.pause();
 
             currentRowMobile.classList.remove("is-playing");
@@ -2873,9 +3073,10 @@ trackRowsMobile.forEach(row => {
 
         if (!currentAudioMobile || !currentRowMobile) return;
 
-        if (currentAudioMobile.paused) {
+        if (currentAudioMobile.paused && !libraryPlayPending.has(currentAudioMobile) && !libraryAudioRepairs.has(currentAudioMobile)) {
             startLibraryAudio(currentAudioMobile);
         } else {
+            stopLibraryAudioIntent(currentAudioMobile);
             currentAudioMobile.pause();
         }
 

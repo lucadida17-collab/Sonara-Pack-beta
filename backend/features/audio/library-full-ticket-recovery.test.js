@@ -10,7 +10,7 @@ const LIBRARIES = ["app/js/catalog/library.js", "app/js/user/library/index.js"];
 
 function setupLibrary(relativePath, fetchStub) {
   const content = fs.readFileSync(path.join(ROOT, relativePath), "utf8");
-  const begin = content.indexOf("// A full-file ticket expires after 20 minutes.");
+  const begin = content.indexOf("let libraryAudioInForeground");
   const end = content.indexOf("let packs = [];", begin);
   assert.ok(begin >= 0 && end > begin, "Recovery routines are installed");
   const diagnostics = [];
@@ -19,19 +19,23 @@ function setupLibrary(relativePath, fetchStub) {
     fetch: fetchStub,
     API_URL: "https://api.example.test",
     getFilePath: (src) => `https://api.example.test${src}`,
-    reportLibraryAudioError: (...args) => alerts.push(args),
+    document: { hidden: false, addEventListener() {}, querySelectorAll() { return []; } },
+    window: { addEventListener() {} },
     console: { warn(...args) { diagnostics.push(args); } },
+    alerts,
     WeakMap,
     Error
   };
   vm.createContext(context);
-  vm.runInContext(content.slice(begin, end) + "\nthis.testRecovery = { recoverLibraryAudioFailure, startLibraryAudio };", context);
-  const row = { dataset: { packId: "pack_12", trackId: "track_34" } };
+  vm.runInContext(content.slice(begin, end) + "\nreportLibraryAudioError = (...args) => alerts.push(args); this.testRecovery = { recoverLibraryAudioFailure, startLibraryAudio, stopLibraryAudioIntent, activate(audio) { libraryCurrentAudioElement = audio; libraryPlayIntent.set(audio, {}); } };", context);
+  const row = { dataset: { packId: "pack_12", trackId: "track_34" }, classList: { toggle() {} }, setAttribute() {} };
   const audio = {
     src: "https://api.example.test/api/media/full/old-ticket",
     currentSrc: "https://api.example.test/api/media/full/old-ticket",
     dataset: {},
     isConnected: true,
+    paused: true,
+    currentTime: 0,
     error: { code: 4 },
     getAttribute(key) { return key === "src" ? this.src : null; },
     closest() { return row; },
@@ -40,6 +44,7 @@ function setupLibrary(relativePath, fetchStub) {
     load() { this.loadCount++; },
     play() { this.playCount++; return Promise.resolve(); }
   };
+  context.testRecovery.activate(audio);
   return { ...context.testRecovery, audio, diagnostics, alerts, content };
 }
 
@@ -64,7 +69,7 @@ for (const file of LIBRARIES) {
     assert.equal(rangeChecks, 1);
     assert.equal(catalogueChecks, 1);
     assert.equal(library.audio.src, "https://api.example.test/api/media/full/new-ticket");
-    assert.equal(library.audio.loadCount, 1);
+    assert.equal(library.audio.loadCount, 0);
     assert.equal(library.audio.playCount, 1);
     assert.equal(library.alerts.length, 0);
   });
@@ -97,5 +102,34 @@ for (const file of LIBRARIES) {
     const library = setupLibrary(file, async () => { throw new Error("unused"); });
     assert.equal((library.content.match(/data-pack-id="\$\{escapeLibraryHtml\((?:packData\.id|track\.packId)\)\}"/g) || []).length, 4);
     assert.equal((library.content.match(/audio\.onerror = \(\) => \{ void recoverLibraryAudioFailure\(audio, audio\.error\); \};/g) || []).length, 2);
+  });
+}
+
+for (const file of LIBRARIES) {
+  test(`${file}: repeated start while pending invokes play only once`, async () => {
+    const library = setupLibrary(file, async () => { throw new Error("unused"); });
+    let finish;
+    library.audio.play = () => { library.audio.playCount++; return new Promise(resolve => { finish = resolve; }); };
+    library.startLibraryAudio(library.audio);
+    library.startLibraryAudio(library.audio);
+    assert.equal(library.audio.playCount, 1);
+    finish();
+  });
+  test(`${file}: cancellation during ticket lookup prevents automatic restart`, async () => {
+    let finish;
+    const library = setupLibrary(file, async () => new Promise(resolve => { finish = resolve; }));
+    const recovery = library.recoverLibraryAudioFailure(library.audio, new Error("expired"));
+    library.stopLibraryAudioIntent(library.audio);
+    finish({ status:403, body:{ async cancel() {} } });
+    await recovery;
+    assert.equal(library.audio.playCount, 0);
+    assert.equal(library.alerts.length, 0);
+  });
+  test(`${file}: a network failure after playback does not reset to the beginning`, async () => {
+    const library = setupLibrary(file, async () => ({ status:403, body:{ async cancel() {} } }));
+    library.audio.currentTime = 2;
+    await library.recoverLibraryAudioFailure(library.audio, new Error("expired"));
+    assert.equal(library.audio.playCount, 0);
+    assert.equal(library.audio.currentTime, 2);
   });
 }

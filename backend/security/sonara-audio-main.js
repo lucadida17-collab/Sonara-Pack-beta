@@ -15,4 +15,24 @@ function createMainPreviewSigner(env = process.env, clock = Date.now) {
     return `${WORKER_ORIGIN}/preview/${hash}?exp=${exp}&sig=${sig}`;
   };
 }
-module.exports = { createMainPreviewSigner };
+// Only keys coming from the entitled catalogue entry may be sealed. Never sign a client-supplied key.
+function fullAudioKeyAllowed(key) {
+  if (typeof key !== "string" || !key || key.length > 512 || key.includes("..") || /[\x00-\x1f?#\\]/.test(key)) return false;
+  return /^derived\/listening-v1\/[a-f0-9]{64}\.mp3$/.test(key) ||
+    /^(?:tracks\/audio\/)?[^/]+\.(?:mp3|wav|flac|ogg|m4a|aac|aiff?)$/i.test(key);
+}
+function createMainFullSigner(env = process.env, clock = Date.now) {
+  if (!createMainPreviewSigner(env, clock) || env.AUDIO_SONARA_FULL_ENABLED !== "true") return null;
+  const key = crypto.createHash("sha256").update("sonara-main-full-v1\0" + env.AUDIO_SONARA_SECRET).digest();
+  return (objectKey) => {
+    if (!fullAudioKeyAllowed(objectKey)) return "";
+    const exp = Math.floor(clock()/1000) + 240;
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(Buffer.from(`sonara-main-full-v1\n${exp}`));
+    const encrypted = Buffer.concat([cipher.update(objectKey,"utf8"),cipher.final()]);
+    const token = Buffer.concat([iv, encrypted, cipher.getAuthTag()]).toString("base64url");
+    return `${WORKER_ORIGIN}/full/${token}?exp=${exp}`;
+  };
+}
+module.exports = { createMainPreviewSigner, createMainFullSigner, fullAudioKeyAllowed };

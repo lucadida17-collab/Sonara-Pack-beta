@@ -24,9 +24,11 @@ function publicPackMetadata(pack) {
   for (const key of ["downloadZip","fileKey","creationEvidence","creationEvidenceKinds","creationProcess","humanModeration","technicalModerationSignals","stripeAccountId","stripeCustomerId","bankAccount","bankDetails","moderationInternalNote","originalFileHash"]) delete safe[key];
   delete safe.rightsDeclarationReviewRequired;
   delete safe.rightsReviewRequired;
+  delete safe.sonaraFullUrl;
   safe.tracks=(Array.isArray(pack.tracks)?pack.tracks:[]).map(item=>{
     const track={...item};
     delete track.rightsInfo;
+    delete track.sonaraFullUrl;
     return track;
   });
   safe.resources=(Array.isArray(pack.resources)?pack.resources:[]).map(item=>{
@@ -68,9 +70,12 @@ function preparedPreviewKey(source, track) {
   const duration=Math.max(1,Math.min(30,Number(track.previewDuration)||30));
   return crypto.createHash("sha256").update(JSON.stringify([source,track.originalFileHash || "",start,duration,"5s-fade-v1-loudnorm-16"])).digest("hex");
 }
+function preparedFullKey(source, track) {
+  return crypto.createHash("sha256").update(JSON.stringify([source,track.originalFileHash || "","full-listening-loudnorm-16-v1"])).digest("hex");
+}
 function createPrivateMedia({
   readPacks, getInput, sendOriginal, getAuthenticated, getAccountById,
-  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview, signPreview
+  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview, signPreview, signFull, chooseFullKey
 }) {
   const tickets = new Map();
   const previewCache = new Map();
@@ -85,12 +90,13 @@ function createPrivateMedia({
     const now = Date.now();
     if (++issued % 100 === 0) for(const [key,ticket] of tickets) if(ticket.expiresAt<now) tickets.delete(key);
     if(tickets.size>20000) tickets.clear();
-    return packs.map(pack => {
+    return Promise.all(packs.map(async pack => {
       const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
-      const withAudio = tracks.map(item => {
+      const withAudio = await Promise.all(tracks.map(async item => {
         const track = { ...item };
         delete track.rightsInfo;
         delete track.sonaraPreviewUrl;
+        delete track.sonaraFullUrl;
         const source = normalizedKey(track.audioName || track.audio || "");
         if (!source) return track;
         const preview = `/api/media/preview/${encodeURIComponent(pack.id)}/${encodeURIComponent(track.id || "single")}`;
@@ -106,10 +112,20 @@ function createPrivateMedia({
           // The URL alone never survives a logout/password reset.
           const sessionToken = typeof req.get === "function" ? bearer(req) : "";
           tickets.set(ticket, { packId:String(pack.id), trackId:String(track.id||"single"), accountId:String(identity.account.accountId || identity.account.id), sessionDigest:sessionToken?digestToken(sessionToken):"", expiresAt:now+TTL });
+          // Full edge capabilities only for authenticated library requests and approved content.
+          if (typeof signFull === "function" && req?.query?.sonaraLibrary === "1" && isApproved(pack) && sessionToken &&
+              !["banned","suspended","rejected"].includes(String(identity.account.status||"").toLowerCase())) {
+            try {
+              const hash = preparedFullKey(source, track);
+              const target = typeof chooseFullKey === "function" ? await chooseFullKey(source, hash) : source;
+              const url = signFull(target);
+              if (url) track.sonaraFullUrl = url;
+            } catch { /* preserve the protected legacy ticket */ }
+          }
           return {...track,audioName:`/api/media/full/${ticket}`,audio:`/api/media/full/${ticket}`};
         }
         return {...track,audioName:preview,audio:preview};
-      });
+      }));
       const output={...publicPackMetadata(pack),tracks:withAudio.map(track=>{
         const safe={...track};
         delete safe.downloadZip; delete safe.fileKey; delete safe.storageKey;
@@ -119,8 +135,9 @@ function createPrivateMedia({
         const preview=`/api/media/preview/${encodeURIComponent(pack.id)}/single`;
         output.audioName=preview;output.audio=preview;
       }
+      delete output.sonaraFullUrl;
       return output;
-    });
+    }));
   }
   function findTrack(packs, packId, trackId) {
     const pack=packs.find(x=>String(x.id)===String(packId));
@@ -228,9 +245,7 @@ function createPrivateMedia({
       // Same -16 LUFS target as previews, but no fades on full songs.
       // Never delay an initial playback for FFmpeg: fall back to the original
       // while its private listening derivative is prepared asynchronously.
-      const key=crypto.createHash("sha256").update(JSON.stringify([
-        entry.source,entry.track.originalFileHash || "","full-listening-loudnorm-16-v1"
-      ])).digest("hex");
+      const key=preparedFullKey(entry.source, entry.track);
       const now=Date.now();
       const cached=fullCache.get(key);
       if (cached && cached.expiresAt>now && fs.existsSync(cached.file)) {

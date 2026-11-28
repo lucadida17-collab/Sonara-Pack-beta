@@ -10,7 +10,7 @@ const {
 } = require("./backend/security/account-security");
 const { installApiHardening } = require("./backend/security/api-hardening");
 const { createPrivateMedia } = require("./backend/security/private-media");
-const { createMainPreviewSigner } = require("./backend/security/sonara-audio-main");
+const { createMainPreviewSigner, createMainFullSigner } = require("./backend/security/sonara-audio-main");
 const {
   registerArtistLegalIdentityRoutes,
   artistLegalSummary,
@@ -152,6 +152,7 @@ const {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   DeleteObjectCommand,
 } = require("@aws-sdk/client-s3");
 const { Resend } = require("resend");
@@ -732,8 +733,35 @@ function pipeMainAudio(body, res) {
 
 // Public previews are server-side 30-second exports. Full audio gets a short-lived
 // capability URL only when the authenticated account has acquired that content.
+// Choose a stable representation before issuing the URL. Bound R2 metadata work
+// so a large library cannot delay opening the catalogue indefinitely.
+const fullListeningHeads = new Map();
+let fullListeningHeadsInFlight = 0;
+async function chooseMainFullAudioKey(source, hash) {
+  const prepared = `derived/listening-v1/${hash}.mp3`;
+  const cached = fullListeningHeads.get(hash);
+  if (cached && cached.until > Date.now()) return cached.exists ? prepared : source;
+  if (fullListeningHeadsInFlight >= 8) return source;
+  fullListeningHeadsInFlight++;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 900);
+  try {
+    await r2.send(new HeadObjectCommand({Bucket: process.env.R2_BUCKET_NAME, Key: prepared}), {abortSignal: controller.signal});
+    if (fullListeningHeads.size >= 4096) fullListeningHeads.clear();
+    fullListeningHeads.set(hash,{exists:true,until:Date.now()+120000});
+    return prepared;
+  } catch (error) {
+    if (error.$metadata?.httpStatusCode === 404 || ["NotFound","NoSuchKey"].includes(error.name)) {
+      if (fullListeningHeads.size >= 4096) fullListeningHeads.clear();
+      fullListeningHeads.set(hash,{exists:false,until:Date.now()+30000});
+    }
+    return source;
+  } finally { clearTimeout(timer); fullListeningHeadsInFlight--; }
+}
 const mediaSafety = createPrivateMedia({
   signPreview: createMainPreviewSigner(),
+  signFull: createMainFullSigner(),
+  chooseFullKey: chooseMainFullAudioKey,
   readPacks: async () => packsCollection.find({}).toArray(),
   readPack: async (id) => packsCollection.findOne({ id: String(id) }),
   getInput: async (key, target) => downloadPackR2File(key, target),
@@ -5391,7 +5419,7 @@ app.get("/api/packs/pending", async (req, res) => {
 
 app.get("/api/packs", async (req, res) => {
   try {
-    if (req.query.packId && process.env.AUDIO_SONARA_ENABLED === "true") res.setHeader("Cache-Control", "private, no-store");
+    if (req.query.sonaraLibrary === "1" || (req.query.packId && process.env.AUDIO_SONARA_ENABLED === "true")) res.setHeader("Cache-Control", "private, no-store");
     const [approvedPacks, catalogueContext] = await Promise.all([
       packsCollection
         .find({
