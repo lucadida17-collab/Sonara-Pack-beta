@@ -12,7 +12,7 @@ function createPackTranslate(value) {
 
 const artistProfile = readArtistProfile();
 const draftId = new URLSearchParams(window.location.search).get("draft") || "current";
-const draftKey = `artist:${artistProfile.id || artistProfile.accountId || "unknown"}:${draftId}`;
+let draftKey = `artist:${artistProfile.id || artistProfile.accountId || "unknown"}:${draftId}`;
 
 const DRAFT_DATABASE = "sonara-create-pack";
 const DRAFT_STORE = "drafts";
@@ -134,7 +134,7 @@ function cloneCreatePackLicense(value) {
 }
 
 let currentStep = 0;
-let createPackV1FeaturesEnabled = false;
+let createPackV2StoreEnabled = false;
 let saveTimer = null;
 let isSubmitting = false;
 let objectUrls = new Set();
@@ -243,7 +243,7 @@ async function verifyStripeBeforeCreatePack() {
 
 async function init() {
   // L'accès à Create Pack est décidé depuis le dashboard Creator.
-  // Les formats Boutique (MIDI / DAW) restent invisibles et bloqués jusqu'à la V1.
+  // Les formats Boutique (MIDI / DAW) restent invisibles et bloqués jusqu'à la V2.
   const commercialState = await window.SonaraCommercial?.ready?.()
     || window.SonaraCommercial?.getState?.()
     || { paymentsActive: false };
@@ -253,7 +253,11 @@ async function init() {
     CreatePack.innerHTML = '<section class="create-pack-error" role="alert">Impossible de vérifier le mode Sonara. Démarre le serveur de cet environnement et recharge cette page.</section>';
     return;
   }
-  createPackV1FeaturesEnabled = commercialState.paymentsActive === true;
+  const v2State = await window.SonaraV2?.ready?.()
+    || window.SonaraV2?.getState?.()
+    || { enabled: false, storeEnabled: false };
+  createPackV2StoreEnabled = commercialState.paymentsActive === true &&
+    v2State.enabled === true && v2State.storeEnabled === true;
 
   if (commercialState.bankRequiredForPackCreation === true) {
     const stripeVerified = await verifyStripeBeforeCreatePack();
@@ -266,6 +270,14 @@ async function init() {
   const params = new URLSearchParams(window.location.search);
   const forceNewPack = sessionStorage.getItem(FORCE_NEW_PACK_KEY) === "true";
 
+  if (!createPackV2StoreEnabled) {
+    const existing = await readDraft(draftKey);
+    if (["midi", "daw"].includes(String(existing?.identity?.contentType || "").toLowerCase())) {
+      // Preserve the prepared V2 draft; V1 uses its own audio draft.
+      draftKey += ":v1-audio";
+    }
+  }
+
   if (forceNewPack) {
     sessionStorage.removeItem(FORCE_NEW_PACK_KEY);
     await deleteDraftSafely(draftKey);
@@ -274,14 +286,14 @@ async function init() {
   } else {
     const saved = await readDraft(draftKey);
     const savedType = String(saved?.identity?.contentType || "audio").toLowerCase();
-    if (saved && (createPackV1FeaturesEnabled || savedType === "audio")) {
+    if (saved && (createPackV2StoreEnabled || savedType === "audio")) {
       hydratePackData(saved);
     }
   }
 
-  if (!createPackV1FeaturesEnabled) {
-    // PRE_V1 = Create Pack historique : audio uniquement.
-    // Les nouveaux choix Boutique / MIDI / DAW / audience restent invisibles jusqu'à COMMERCIAL.
+  if (!createPackV2StoreEnabled) {
+    // PRE_V1 et V1 = Create Pack audio uniquement.
+    // Les choix Boutique / MIDI / DAW / audience attendent le lancement V2.
     packData.identity.contentType = "audio";
     packData.identity.primaryAudience = "both";
     packData.identity.dawName = "";
@@ -662,7 +674,7 @@ function renderIdentity() {
         </label>
       </div>
 
-      ${createPackV1FeaturesEnabled ? `
+      ${createPackV2StoreEnabled ? `
       <section class="visibility-v2-block" aria-labelledby="content-type-title">
         <div class="visibility-v2-heading">
           <h3 id="content-type-title">Type de contenu</h3>
@@ -737,7 +749,7 @@ function renderIdentity() {
       }
 
       if (group === "contentType") {
-        if (!createPackV1FeaturesEnabled && ["midi", "daw"].includes(value)) return;
+        if (!createPackV2StoreEnabled && ["midi", "daw"].includes(value)) return;
         const previousType = String(packData.identity.contentType || "audio");
         if (previousType === value) return;
 
@@ -2293,9 +2305,9 @@ function renderLicense() {
 
       <section class="final-summary create-license-final-summary">
         ${renderSummaryRow("Titre", packData.identity.title)}
-        ${createPackV1FeaturesEnabled ? renderSummaryRow("Type de contenu", isAudioContent() ? "Audio" : (isMidiContent() ? "MIDI" : "Projet DAW")) : ""}
+        ${createPackV2StoreEnabled ? renderSummaryRow("Type de contenu", isAudioContent() ? "Audio" : (isMidiContent() ? "MIDI" : "Projet DAW")) : ""}
         ${renderSummaryRow(isAudioContent() ? "Tracks" : "Ressources", String(isAudioContent() ? packData.tracks.length : packData.resources.length))}
-        ${createPackV1FeaturesEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
+        ${createPackV2StoreEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
         ${renderSummaryRow("Prix global", packData.globalIsFree ? "Gratuit" : `${normalizePrice(packData.globalPrice).toFixed(2)} €`)}
         ${renderSummaryRow("Licence", license.name)}
       </section>
@@ -2804,7 +2816,7 @@ function validateIdentity() {
     valid = false;
   }
 
-  if (!createPackV1FeaturesEnabled) {
+  if (!createPackV2StoreEnabled) {
     packData.identity.contentType = "audio";
     packData.identity.primaryAudience = "both";
   } else if (!isAudioContent()) {
@@ -2913,7 +2925,7 @@ function validateEverything() {
   if (
     !packData.identity.title.trim() ||
     !packData.identity.categorie ||
-    (createPackV1FeaturesEnabled && isAudioContent() && !["creators", "artists", "both"].includes(packData.identity.primaryAudience)) ||
+    (createPackV2StoreEnabled && isAudioContent() && !["creators", "artists", "both"].includes(packData.identity.primaryAudience)) ||
     !packData.identity.coverFile
   ) {
     return {

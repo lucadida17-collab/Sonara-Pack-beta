@@ -8,12 +8,12 @@ const { createCommercialPolicy } = require("../../config/commercial-mode");
 const { checkLocalV1SaleEligibility, updateLocalV1PaymentReadyOnModeration } = require("./local-v1-checkout");
 
 function policy(mode = "COMMERCIAL", environment = "local") {
-  const previous = process.env.SONARA_COMMERCIAL_MODE;
-  process.env.SONARA_COMMERCIAL_MODE = mode;
+  const previous = process.env.V1_LANCEMENT;
+  process.env.V1_LANCEMENT = String(mode === "COMMERCIAL");
   try { return createCommercialPolicy({ environment }); }
   finally {
-    if (previous === undefined) delete process.env.SONARA_COMMERCIAL_MODE;
-    else process.env.SONARA_COMMERCIAL_MODE = previous;
+    if (previous === undefined) delete process.env.V1_LANCEMENT;
+    else process.env.V1_LANCEMENT = previous;
   }
 }
 
@@ -75,7 +75,7 @@ test("Le checkout local appelle bien la politique avant Stripe et vérifie le co
   const checkout = server.slice(server.indexOf('app.post("/api/stripe/create-checkout-session"'), server.indexOf('app.patch("/api/packs/:id/status"'));
   assert.match(checkout, /checkLocalV1SaleEligibility\(pack, commercialPolicy\)/);
   assert.match(checkout, /isCreatorAccountActive\(artist\)/);
-  assert.match(checkout, /stripe\.accounts\.retrieve\(artist\.stripeAccountId\)/);
+  assert.match(checkout, /stripe\.accounts\.retrieve\(\s*artist\.stripeAccountId\s*,?\s*\)/);
   assert.match(checkout, /stripeArtistAccount\.charges_enabled\s*&&\s*stripeArtistAccount\.payouts_enabled/);
   assert.match(checkout, /stripe\.checkout\.sessions\.create\(/);
   assert.ok(checkout.indexOf("checkLocalV1SaleEligibility") < checkout.indexOf("stripe.checkout.sessions.create"));

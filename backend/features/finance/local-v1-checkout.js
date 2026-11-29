@@ -14,6 +14,9 @@ function checkLocalV1SaleEligibility(pack, policy) {
   if (!pack || String(pack.status || "").toLowerCase() !== "approved") {
     return { ok: false, code: "PACK_NOT_APPROVED", error: "Ce pack n’est pas encore approuvé pour la vente." };
   }
+  if (typeof policy.canAccessContentType === "function" && !policy.canAccessContentType(pack.contentType)) {
+    return { ok: false, code: "V2_FEATURE_LOCKED", error: "Cette ressource sera disponible lors du lancement de la V2." };
+  }
   if (pack.moderationHidden === true || pack.deleted === true || pack.archived === true || pack.isArchived === true) {
     return { ok: false, code: "PACK_NOT_AVAILABLE", error: "Ce pack n’est plus disponible à la vente." };
   }

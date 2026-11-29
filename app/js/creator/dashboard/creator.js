@@ -550,11 +550,15 @@ function mountCreatorBoutiqueButton() {
   return button;
 }
 
-async function syncCreatorV1FeatureVisibility() {
+async function syncCreatorV2StoreVisibility() {
   const state = await window.SonaraCommercial?.ready?.()
     || window.SonaraCommercial?.getState?.()
     || { mode: "PRE_V1", paymentsActive: false };
-  const enabled = state.mode === "COMMERCIAL" && state.paymentsActive === true;
+  const v2State = await window.SonaraV2?.ready?.()
+    || window.SonaraV2?.getState?.()
+    || { enabled: false, storeEnabled: false };
+  const enabled = v2State.enabled === true && v2State.storeEnabled === true &&
+    state.mode === "COMMERCIAL" && state.paymentsActive === true;
 
   if (!enabled) {
     document.querySelector(".creator-purchases")?.remove();
@@ -566,7 +570,7 @@ async function syncCreatorV1FeatureVisibility() {
   if (button && !button.dataset.bound) {
     button.dataset.bound = "true";
     button.addEventListener("click", async () => {
-      if (!(await syncCreatorV1FeatureVisibility())) return;
+      if (!(await syncCreatorV2StoreVisibility())) return;
       const url = new URL(window.location.href);
       url.searchParams.set("mode", "shop");
       window.location.href = url.href;
@@ -575,7 +579,7 @@ async function syncCreatorV1FeatureVisibility() {
   return true;
 }
 
-syncCreatorV1FeatureVisibility();
+syncCreatorV2StoreVisibility();
 
 function getCreatorAccountId() {
   const current = getCurrentCreatorProfile();
@@ -920,7 +924,7 @@ function setCreatorShopTheme(type) {
 }
 
 async function renderCreatorShop() {
-  if (!(await syncCreatorV1FeatureVisibility())) {
+  if (!(await syncCreatorV2StoreVisibility())) {
     window.location.replace("/app/pages/creator/dashboard.html");
     return;
   }

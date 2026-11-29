@@ -16,13 +16,13 @@ const managementSource = dashboardSource.slice(
 );
 
 function policy(mode, environment) {
-  const prior = process.env.SONARA_COMMERCIAL_MODE;
-  process.env.SONARA_COMMERCIAL_MODE = mode;
+  const prior = process.env.V1_LANCEMENT;
+  process.env.V1_LANCEMENT = String(mode === "COMMERCIAL");
   try {
     return createCommercialPolicy({ environment });
   } finally {
-    if (prior === undefined) delete process.env.SONARA_COMMERCIAL_MODE;
-    else process.env.SONARA_COMMERCIAL_MODE = prior;
+    if (prior === undefined) delete process.env.V1_LANCEMENT;
+    else process.env.V1_LANCEMENT = prior;
   }
 }
 

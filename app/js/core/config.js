@@ -233,9 +233,9 @@ window.SonaraCommercial = SonaraCommercial;
    ---------------------------------------------------------
    - OFF par défaut dans Local / Test / Main.
    - PRE-V1 et V1 ne montent aucune fonction Sonara Sync.
-   - SONARA_V2_ENABLED=true = lancement OFFICIEL de la V2.
+   - V2_LANCEMENT=true = lancement OFFICIEL de la V2.
    - Avant ce lancement, le code V2 reste préparé mais inaccessible.
-   - Pour l'instant seule Sonara Sync est rangée derrière ce gate.
+   - Sonara Sync et la Boutique artistes sont rangées derrière ce gate.
 ========================================================= */
 const SonaraV2 = (() => {
   const fallbackState = Object.freeze({
@@ -243,7 +243,8 @@ const SonaraV2 = (() => {
     enabled: false,
     phase: "PREPARATION",
     version: "PRE_V2",
-    syncEnabled: false
+    syncEnabled: false,
+    storeEnabled: false
   });
 
   let state = fallbackState;
@@ -259,6 +260,10 @@ const SonaraV2 = (() => {
 
   function isSyncEnabled() {
     return state.enabled === true && state.syncEnabled === true;
+  }
+
+  function isStoreEnabled() {
+    return state.enabled === true && state.storeEnabled === true;
   }
 
   async function refresh() {
@@ -282,7 +287,8 @@ const SonaraV2 = (() => {
           ...data,
           environment: data.environment || SONARA_ENV,
           enabled: data.enabled === true,
-          syncEnabled: data.enabled === true && data.syncEnabled === true
+          syncEnabled: data.enabled === true && data.syncEnabled === true,
+          storeEnabled: data.enabled === true && data.storeEnabled === true
         });
       } catch (error) {
         console.warn("Mode V2 indisponible, fonctionnalités V2 masquées :", error);
@@ -305,6 +311,7 @@ const SonaraV2 = (() => {
     getState,
     isEnabled,
     isSyncEnabled,
+    isStoreEnabled,
     ready,
     refresh
   });

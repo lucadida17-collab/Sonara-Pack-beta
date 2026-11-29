@@ -778,7 +778,11 @@ async function loadShopPack() {
     || window.SonaraCommercial?.getState?.()
     || { paymentsActive: false };
 
-  if (commercialState.paymentsActive !== true) {
+  const v2State = await window.SonaraV2?.ready?.()
+    || window.SonaraV2?.getState?.()
+    || { enabled: false, storeEnabled: false };
+  if (commercialState.paymentsActive !== true ||
+      v2State.enabled !== true || v2State.storeEnabled !== true) {
     window.location.replace("/app/pages/creator/dashboard.html");
     return;
   }

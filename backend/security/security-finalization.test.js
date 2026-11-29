@@ -28,14 +28,14 @@ function req(p,token,body={},query={},method="POST"){
 async function runGate(fixture,request){ const reply=res();let called=0;await fixture.gate.middleware(request,reply,()=>called++);return {reply,called,request}; }
 
 test("MAIN reste PRE_V1 même avec des variables de déploiement COMMERCIAL/LIVE",()=>{
- const old=process.env.SONARA_COMMERCIAL_MODE;process.env.SONARA_COMMERCIAL_MODE="COMMERCIAL";
+ const old=process.env.V1_LANCEMENT;process.env.V1_LANCEMENT="true";
  try {
   const main=createCommercialPolicy({environment:"main",paymentSwitch:true});
   assert.equal(main.mode,"PRE_V1");assert.equal(main.paymentsActive,false);
   assert.equal(main.bankAccessible,false);assert.equal(main.checkoutEnabled,false);
   const local=createCommercialPolicy({environment:"local",paymentSwitch:true});
   assert.equal(local.mode,"COMMERCIAL");assert.equal(local.paymentsActive,true);
- } finally{if(old==null)delete process.env.SONARA_COMMERCIAL_MODE;else process.env.SONARA_COMMERCIAL_MODE=old;}
+ } finally{if(old==null)delete process.env.V1_LANCEMENT;else process.env.V1_LANCEMENT=old;}
 });
 test("La migration locale convertit les anciens mots de passe et préserve les hachages existants",()=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"sonara-credentials-"));

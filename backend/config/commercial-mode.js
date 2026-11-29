@@ -5,7 +5,10 @@ const COMMERCIAL_MODES = Object.freeze({
   COMMERCIAL: "COMMERCIAL",
 });
 
-const V1_CONTENT_TYPES = Object.freeze(new Set(["midi", "daw"]));
+const { createV2Policy, isV1Launched } = require("./v2-mode");
+const V2_STORE_CONTENT_TYPES = Object.freeze(new Set(["midi", "daw"]));
+// Compatibility alias for existing callers. These formats now belong to V2.
+const V1_CONTENT_TYPES = V2_STORE_CONTENT_TYPES;
 
 function normalizeCommercialMode(value) {
   const normalized = String(value || "")
@@ -22,13 +25,15 @@ function createCommercialPolicy({ environment, paymentSwitch = true } = {}) {
     .toLowerCase();
   // MAIN must remain PRE_V1 even when a deployment variable is misconfigured.
   const mode =
-    env === "main"
-      ? COMMERCIAL_MODES.PRE_V1
-      : normalizeCommercialMode(process.env.SONARA_COMMERCIAL_MODE);
+    isV1Launched(env)
+      ? COMMERCIAL_MODES.COMMERCIAL
+      : COMMERCIAL_MODES.PRE_V1;
   const commercialRequested = mode === COMMERCIAL_MODES.COMMERCIAL;
   const paymentsActive = Boolean(
     env !== "main" && commercialRequested && paymentSwitch,
   );
+
+  const storeEnabled = paymentsActive && createV2Policy({ environment: env }).storeEnabled;
 
   const state = Object.freeze({
     environment: env,
@@ -39,6 +44,7 @@ function createCommercialPolicy({ environment, paymentSwitch = true } = {}) {
     checkoutEnabled: paymentsActive,
     freeAcquisitionEnabled: mode === COMMERCIAL_MODES.PRE_V1,
     bankRequiredForPackCreation: paymentsActive,
+    storeEnabled,
   });
 
   function isV1ContentType(contentType) {
@@ -50,7 +56,7 @@ function createCommercialPolicy({ environment, paymentSwitch = true } = {}) {
   }
 
   function canAccessContentType(contentType) {
-    return state.paymentsActive || !isV1ContentType(contentType);
+    return state.storeEnabled || !isV1ContentType(contentType);
   }
 
   function publicState() {
@@ -82,6 +88,7 @@ function createCommercialPolicy({ environment, paymentSwitch = true } = {}) {
 module.exports = {
   COMMERCIAL_MODES,
   V1_CONTENT_TYPES,
+  V2_STORE_CONTENT_TYPES,
   normalizeCommercialMode,
   createCommercialPolicy,
 };

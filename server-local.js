@@ -1483,7 +1483,7 @@ registerOrganicVisibility({
       )
       .filter(
         (pack) =>
-          commercialPolicy.paymentsActive ||
+          commercialPolicy.storeEnabled ||
           String(pack?.contentType || "audio").toLowerCase() === "audio",
       )
       .map((pack) => enrichLocalPublicCataloguePack(pack, catalogueContext));
@@ -4128,8 +4128,8 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
     if (!commercialPolicy.canAccessContentType(pack?.contentType)) {
       return res.status(403).json({
         success: false,
-        code: "V1_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V1.",
+        code: "V2_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V2.",
       });
     }
 
@@ -4258,9 +4258,9 @@ app.patch(
       if (!commercialPolicy.canAccessContentType(pack?.contentType)) {
         return res.status(403).json({
           success: false,
-          code: "V1_FEATURE_LOCKED",
+          code: "V2_FEATURE_LOCKED",
           message:
-            "Cette ressource sera disponible lors du lancement de la V1.",
+            "Cette ressource sera disponible lors du lancement de la V2.",
         });
       }
       const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
@@ -4603,9 +4603,9 @@ app.post("/api/creator/packs/bulk", (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        code: "V1_FEATURE_LOCKED",
+        code: "V2_FEATURE_LOCKED",
         message:
-          "Les contenus MIDI et DAW restent verrouillés jusqu’au lancement de la V1.",
+          "Les contenus MIDI et DAW restent verrouillés jusqu’au lancement de la V2.",
       });
     }
 
@@ -4910,7 +4910,7 @@ app.get("/api/packs", async (req, res) => {
     .filter((pack) => !requestedPackId || String(pack.id) === requestedPackId)
     .filter(
       (pack) =>
-        commercialPolicy.paymentsActive ||
+        commercialPolicy.storeEnabled ||
         String(pack?.contentType || "audio").toLowerCase() === "audio",
     )
     .map((pack) => enrichLocalPublicCataloguePack(pack, catalogueContext));
@@ -4919,12 +4919,12 @@ app.get("/api/packs", async (req, res) => {
 });
 
 app.get("/api/packs/:id/resources/:resourceId/midi-preview", (req, res) => {
-  if (!commercialPolicy.paymentsActive) {
+  if (!commercialPolicy.storeEnabled) {
     return res.status(403).json({
       success: false,
-      code: "V1_FEATURE_LOCKED",
+      code: "V2_FEATURE_LOCKED",
       message:
-        "Cette fonctionnalité sera disponible lors du lancement de la V1.",
+        "Cette fonctionnalité sera disponible lors du lancement de la V2.",
     });
   }
 
@@ -5072,16 +5072,13 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
     }
 
     if (
-      !commercialPolicy.paymentsActive &&
-      ["midi", "daw"].includes(
-        String(receivedPack.contentType || "audio").toLowerCase(),
-      )
+      !commercialPolicy.canAccessContentType(receivedPack.contentType)
     ) {
       return res.status(403).json({
         success: false,
-        code: "V1_FEATURE_LOCKED",
+        code: "V2_FEATURE_LOCKED",
         message:
-          "Les packs MIDI et projets DAW seront disponibles lors du lancement de la V1.",
+          "Les packs MIDI et projets DAW seront disponibles lors du lancement de la V2.",
       });
     }
 
@@ -5463,15 +5460,12 @@ app.post("/api/free-download-access", async (req, res) => {
     }
 
     if (
-      !commercialPolicy.paymentsActive &&
-      ["midi", "daw"].includes(
-        String(pack.contentType || "audio").toLowerCase(),
-      )
+      !commercialPolicy.canAccessContentType(pack.contentType)
     ) {
       return res.status(403).json({
         success: false,
-        code: "V1_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V1.",
+        code: "V2_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V2.",
       });
     }
 
@@ -5736,7 +5730,7 @@ app.post("/api/downloads/prepare", async (req, res) => {
         .json({ success: false, message: "Pack introuvable." });
 
     if (!commercialPolicy.canAccessContentType(pack.contentType)) {
-      return res.status(403).json({ success: false, code: "V1_FEATURE_LOCKED" });
+      return res.status(403).json({ success: false, code: "V2_FEATURE_LOCKED" });
     }
 
     const ownsPack =
@@ -5842,15 +5836,12 @@ app.get("/api/downloads/file/:token", async (req, res) => {
         .status(404)
         .json({ success: false, message: "Pack introuvable." });
     if (
-      !commercialPolicy.paymentsActive &&
-      ["midi", "daw"].includes(
-        String(pack.contentType || "audio").toLowerCase(),
-      )
+      !commercialPolicy.canAccessContentType(pack.contentType)
     ) {
       return res.status(403).json({
         success: false,
-        code: "V1_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V1.",
+        code: "V2_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V2.",
       });
     }
 

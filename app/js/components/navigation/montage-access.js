@@ -104,7 +104,7 @@
     const syncEnabled = v2State?.enabled === true && v2State?.syncEnabled === true;
 
     // PRE-V1 et V1 : aucune fonction / entrée Sync n'est montée dans la navigation.
-    // SONARA_V2_ENABLED=true est le switch de lancement OFFICIEL de la V2.
+    // V2_LANCEMENT=true est le switch de lancement OFFICIEL de la V2.
     if (!syncEnabled) {
       if (isDirectV2Page()) {
         window.location.replace("/home.html");
