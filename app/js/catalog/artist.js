@@ -307,59 +307,60 @@ function artistBestTracks(entries) {
   return [...(monthly.length ? monthly : entries)].sort((a,b) => artistTrackScore(b) - artistTrackScore(a) || b.referenceDate - a.referenceDate);
 }
 
+// Same source of artist credit as Pack.js / Library.js, never the pack title.
+function artistTrackCredit(track = {}, pack = {}) {
+  const credited = String(track.artist || track.artistName || "").trim();
+  const profileName = getPackArtist(pack).name;
+  if (credited && credited !== String(track.title || "").trim()) return credited;
+  return profileName !== "Artiste Sonara" ? profileName : (publicArtist?.name || "Artiste Sonara");
+}
+
 function renderTrackRows(trackEntries = []) {
   if (!trackEntries.length) {
-    return `
-      <div class="artist-public-empty-section">
-        Les sons publiés par cet artiste apparaîtront ici.
-      </div>
-    `;
+    return `<div class="artist-public-empty-section">Les sons publiés par cet artiste apparaîtront ici.</div>`;
   }
 
   return `
+    <div class="artist-track-table-header" aria-hidden="true">
+      <span>#</span><span>Titre</span><span>Artiste</span><span>Durée</span><span>Prix</span>
+    </div>
     <div class="artist-track-list">
       ${trackEntries.map(({ track, pack }, index) => {
-        const cover = artistFilePath(track.coverPack || pack.coverPack || pack.cover);
-        // Always use the 30 s processed preview, including for existing buyers.
-        // Avoid passing /api/media/full/ tickets to this public preview player.
-        const audio = pack?.id && track?.id && (track.audioName || track.audio)
-          ? `${API_URL}/api/media/preview/${encodeURIComponent(pack.id)}/${encodeURIComponent(track.id)}`
+        const cover = artistFilePath(track.coverPack || pack.coverPack || pack.cover || pack.coverUrl);
+        // Public artist view, just like Pack.js: ALWAYS request the protected
+        // 30-second preview, never the purchased full audio or its ticket.
+        const audio = pack?.id
+          ? `${API_URL}/api/media/preview/${encodeURIComponent(pack.id)}/${encodeURIComponent(track.id || "single")}`
           : "";
-        const previewLimit = Math.max(
-          1,
-          Math.min(30, artistSafeNumber(track.previewDuration, 30) || 30)
-        );
+        const previewLimit = Math.max(1, Math.min(30, artistSafeNumber(track.previewDuration, 30) || 30));
+        const artistName = artistTrackCredit(track, pack);
+        const duration = window.SonaraPackStats?.trackDuration(track) ?? "—";
         const destination = artistPackDestination(pack, track);
+        const title = String(track.title || "Sans titre");
 
         return `
-          <article class="artist-track-row" data-preview-limit="${previewLimit}">
-            <span class="artist-track-index">${String(index + 1).padStart(2, "0")}</span>
+          <article class="artist-track-row" data-preview-limit="${previewLimit}" data-track-id="${artistEscape(track.id || "")}">
+            <span class="artist-track-index">#${index + 1}</span>
 
-            <div class="artist-track-cover-wrap">
-              <span class="artist-track-cover-fallback" aria-hidden="true">
-                <i data-lucide="music-2"></i>
-              </span>
-              ${cover ? `<img class="artist-track-cover" src="${artistEscape(cover)}" alt="">` : ""}
+            <div class="artist-track-title-column">
+              <button class="artist-track-preview" type="button"
+                ${audio ? `data-audio="${artistEscape(audio)}"` : "disabled"}
+                aria-label="Écouter un extrait de ${artistEscape(title)}" aria-pressed="false">
+                <span class="artist-track-cover-fallback" aria-hidden="true"><i data-lucide="music-2"></i></span>
+                ${cover ? `<img class="artist-track-cover" src="${artistEscape(cover)}" alt="" loading="lazy">` : ""}
+                <span class="artist-track-preview-symbol" aria-hidden="true"><i data-lucide="play"></i></span>
+                <span class="artist-track-preview-time" aria-hidden="true">${previewLimit}</span>
+              </button>
+              <div class="artist-track-main">
+                <p class="artist-track-title" data-user-content>${artistEscape(title)}</p>
+                <p class="artist-track-credit-mobile" data-user-content>${artistEscape(artistName)}</p>
+              </div>
             </div>
 
-            <div class="artist-track-main">
-              <p class="artist-track-title" data-user-content>${artistEscape(track.title || "Sans titre")}</p>
-              <p class="artist-track-pack" data-user-content>${artistEscape(pack.title || "Pack Sonara")}</p>
-            </div>
-
-            <button
-              class="artist-track-preview"
-              type="button"
-              ${audio ? `data-audio="${artistEscape(audio)}"` : "disabled"}
-              aria-label="Écouter 30 secondes de ${artistEscape(track.title || "ce son")}" 
-            >
-              <i data-lucide="play"></i>
-              <span class="artist-track-preview-time">${previewLimit}</span>
-            </button>
-
-            <a class="artist-track-price" href="${artistEscape(destination)}">
-              ${artistEscape(artistPrice(track.price || track.trackPrice || track.unitPrice))}
-            </a>
+            <p class="artist-track-credit-desktop" data-user-content>${artistEscape(artistName)}</p>
+            <span class="artist-track-duration">${artistEscape(duration)}</span>
+            <a class="artist-track-price" href="${artistEscape(destination)}">${artistEscape(artistPrice(track.price ?? track.trackPrice ?? track.unitPrice))}</a>
+            <span class="artist-track-error" role="alert" hidden>Preview indisponible. Réessayez.</span>
           </article>
         `;
       }).join("")}
@@ -413,6 +414,86 @@ function renderPackRail(packs = [], emptyMessage = "Aucun pack pour le moment.",
   `;
 }
 
+function artistFollowAvailable() {
+  const state = window.SonaraCommercial?.getState?.();
+  return state?.environment === "local" && state.mode === "COMMERCIAL";
+}
+async function setupArtistFollow() {
+  const button = artistContent.querySelector("[data-artist-follow]");
+  const count = artistContent.querySelector("[data-artist-follow-count]");
+  const status = artistContent.querySelector("[data-artist-follow-status]");
+  if (!button || !count || !status || !publicArtist?.accountId) return;
+  const endpoint = `${API_URL}/api/account/artist-follow/${encodeURIComponent(publicArtist.accountId)}`;
+  const bell = artistContent.querySelector("[data-artist-notifications]");
+  let following = false, notificationsEnabled = false, busy = false, loaded = false, canFollow = false;
+  const translate = text => window.SonaraI18n?.t?.(text) || text;
+  const showStatus = text => {
+    status.textContent = text;
+    status.hidden = !text;
+    window.SonaraI18n?.refresh?.();
+  };
+  const apply = data => {
+    loaded = true;
+    canFollow = data.canFollow === true;
+    following = data.following === true;
+    button.setAttribute("aria-pressed", String(following));
+    button.textContent = following ? "Abonné" : "S’abonner";
+    button.disabled = !canFollow;
+    if (bell) {
+      notificationsEnabled = data.notificationsEnabled === true;
+      bell.hidden = !canFollow || !following;
+      bell.setAttribute("aria-pressed", String(notificationsEnabled));
+      bell.setAttribute("aria-label", notificationsEnabled ? "Désactiver les notifications" : "Activer les notifications");
+      bell.title = bell.getAttribute("aria-label");
+      bell.querySelector("[data-bell-off]").hidden = notificationsEnabled;
+    }
+    count.querySelector("strong").textContent = String(data.followers || 0);
+    showStatus(canFollow ? "" : "Vous ne pouvez pas vous abonner à votre propre profil.");
+  };
+  async function load() {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    button.textContent = "Chargement…";
+    showStatus("");
+    try {
+      const res = await fetch(endpoint, {cache:"no-store"});
+      if (!res.ok) throw Error("Follow state unavailable");
+      const data = await res.json();
+      if (data.success !== true || typeof data.canFollow !== "boolean") throw Error("Invalid follow state");
+      apply(data);
+    } catch (_) {
+      loaded = false;
+      button.textContent = "Réessayer";
+      button.disabled = false;
+      showStatus("Impossible de mettre à jour cet abonnement.");
+    } finally { busy = false; }
+  }
+  async function update(payload) {
+    if (busy || !loaded || !canFollow) return;
+    busy = true;
+    button.disabled = true;
+    if (bell) bell.disabled = true;
+    try {
+      const res = await fetch(endpoint, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+      if (!res.ok) throw Error("Follow request failed");
+      const data = await res.json();
+      if (data.success !== true || typeof data.canFollow !== "boolean") throw Error("Invalid follow state");
+      apply(data);
+      window.dispatchEvent(new Event("sonara:artist-follow-changed"));
+    } catch (_) {
+      showStatus("Impossible de mettre à jour cet abonnement.");
+    } finally { busy = false; button.disabled = !canFollow; if (bell) bell.disabled = false; }
+  }
+  button.addEventListener("click", () => {
+    if (!loaded) { load(); return; }
+    if (following && !window.confirm(translate("Se désabonner de cet artiste ?"))) return;
+    update({following:!following});
+  });
+  bell?.addEventListener("click", () => update({notificationsEnabled:!notificationsEnabled}));
+  await load();
+}
+
 function renderArtistPage() {
   const tracks = flattenArtistTracks(artistPacks);
   const discoveryPacks = resolveDiscoveryPacks(
@@ -423,6 +504,8 @@ function renderArtistPage() {
   const firstTrack = featuredTracks[0] || null;
   const rankedPacks = [...artistPacks].sort((a,b) => artistSafeNumber(b.downloadCount ?? b.downloads ?? b.stats?.downloads) - artistSafeNumber(a.downloadCount ?? a.downloads ?? a.stats?.downloads) || Date.parse(b.publishedAt || b.createdAt || 0) - Date.parse(a.publishedAt || a.createdAt || 0));
 
+  const followAvailable = artistFollowAvailable();
+  artistContent.classList.toggle("is-artist-follow-v1", followAvailable);
   artistContent.innerHTML = `
     <section class="artist-public-hero sonara-stats-hero" data-sonara-stats-hero>
       <button class="artist-public-back" type="button" aria-label="Retour">
@@ -447,6 +530,7 @@ function renderArtistPage() {
         <div class="artist-public-stats">
           <span>${tracks.length} ${tracks.length > 1 ? "sons" : "son"}</span>
           <span>${artistPacks.length} ${artistPacks.length > 1 ? "packs" : "pack"}</span>
+          ${followAvailable ? `<span data-artist-follow-count><strong>—</strong> <span>Abonnés</span></span>` : ""}
         </div>
 
         ${publicArtist.biography
@@ -455,7 +539,8 @@ function renderArtistPage() {
         }
 
         <div class="artist-public-actions">
-          ${firstTrack
+          ${followAvailable ? `<button type="button" class="artist-subscribe-button" data-artist-follow aria-pressed="false" disabled>S’abonner</button><button type="button" class="artist-subscribe-button artist-follow-bell" data-artist-notifications aria-pressed="false" aria-label="Activer les notifications" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/><path data-bell-off d="M3 3l18 18"/></svg></button>` : ""}
+          ${!followAvailable && firstTrack
             ? `<button class="artist-public-play-all" type="button" data-play-first>
                 <i data-lucide="play"></i>
                 Écouter
@@ -464,6 +549,7 @@ function renderArtistPage() {
           }
 
         </div>
+        ${followAvailable ? `<p class="artist-follow-status" data-artist-follow-status role="status" hidden></p>` : ""}
       </div>
       ${window.SonaraPackStats?.renderArtistHero(artistPacks, publicArtist.name) || ""}
       ${window.SonaraPackStats?.renderNav("desktop") || ""}
@@ -525,7 +611,8 @@ function renderArtistPage() {
     const button = event.currentTarget;
     const expanded = button.getAttribute("aria-expanded") !== "true";
     stopArtistPreview();
-    tracksSection.querySelector(".artist-track-list").outerHTML = renderTrackRows(expanded ? featuredTracks : featuredTracks.slice(0,3)).trim();
+    tracksSection.querySelector(".artist-track-table-header")?.remove();
+    tracksSection.querySelector(".artist-track-list").outerHTML = renderTrackRows(expanded ? featuredTracks : featuredTracks.slice(0, 3)).trim();
     button.setAttribute("aria-expanded", String(expanded));
     button.innerHTML = expanded ? 'Réduire <i data-lucide="chevron-up"></i>' : 'Tout voir <i data-lucide="chevron-down"></i>';
     setupPreviewPlayers(); refreshArtistIcons();
@@ -568,90 +655,77 @@ function setupArtistImageFallbacks() {
     });
 }
 
-function stopArtistPreview(reset = true) {
-  if (!activePreview) return;
-
-  const { audio, button, row, limit, onTimeUpdate, onEnded } = activePreview;
-
-  audio.pause();
-  audio.removeEventListener("timeupdate", onTimeUpdate);
-  audio.removeEventListener("ended", onEnded);
-
-  if (reset) audio.currentTime = 0;
-
-  button.classList.remove("is-playing");
-  button.innerHTML = `
-    <i data-lucide="play"></i>
-    <span class="artist-track-preview-time">${limit}</span>
-  `;
-  row?.classList.remove("is-playing");
-
-  activePreview = null;
+function updateArtistPreviewButton(button, playing, limit) {
+  button.classList.toggle("is-playing", playing);
+  button.setAttribute("aria-pressed", String(playing));
+  const symbol = button.querySelector(".artist-track-preview-symbol");
+  if (symbol) symbol.innerHTML = `<i data-lucide="${playing ? "pause" : "play"}"></i>`;
+  const timer = button.querySelector(".artist-track-preview-time");
+  if (timer) timer.textContent = String(limit);
   refreshArtistIcons();
 }
 
+function stopArtistPreview(reset = true) {
+  if (!activePreview) return;
+  const { audio, button, row, limit, onTimeUpdate, onEnded, onError } = activePreview;
+  activePreview = null;
+  audio.pause();
+  audio.removeEventListener("timeupdate", onTimeUpdate);
+  audio.removeEventListener("ended", onEnded);
+  audio.removeEventListener("error", onError);
+  if (reset) { try { audio.currentTime = 0; } catch {} }
+  row?.classList.remove("is-playing");
+  updateArtistPreviewButton(button, false, limit);
+}
+
 function setupPreviewPlayers() {
-  artistContent.querySelectorAll(".artist-track-preview[data-audio]")
-    .forEach((button) => {
-      button.addEventListener("click", async () => {
-        if (activePreview?.button === button) {
-          stopArtistPreview(true);
-          return;
-        }
+  artistContent.querySelectorAll(".artist-track-row").forEach((row) => {
+    const button = row.querySelector(".artist-track-preview[data-audio]");
+    if (!button) return;
 
-        stopArtistPreview(true);
-
-        const row = button.closest(".artist-track-row");
-        const limit = Math.max(
-          1,
-          Math.min(30, artistSafeNumber(row?.dataset.previewLimit, 30))
-        );
-        const audio = new Audio(button.dataset.audio);
-        audio.preload = "metadata";
-
-        button.classList.add("is-playing");
-        button.innerHTML = `
-          <i data-lucide="pause"></i>
-          <span class="artist-track-preview-time">${limit}</span>
-        `;
-        row?.classList.add("is-playing");
-        refreshArtistIcons();
-
-        const timer = button.querySelector(".artist-track-preview-time");
-
-        const updateTimer = () => {
-          const remaining = Math.max(0, Math.ceil(limit - audio.currentTime));
-          if (timer) timer.textContent = String(remaining);
-
-          if (audio.currentTime >= limit) {
-            stopArtistPreview(true);
-          }
-        };
-
-        const handleEnded = () => stopArtistPreview(true);
-
-        activePreview = {
-          audio,
-          button,
-          row,
-          timer,
-          limit,
-          onTimeUpdate: updateTimer,
-          onEnded: handleEnded
-        };
-
-        audio.addEventListener("timeupdate", updateTimer);
-        audio.addEventListener("ended", handleEnded);
-
-        try {
-          audio.currentTime = 0;
-          await audio.play();
-        } catch (error) {
-          console.error("Lecture preview artiste impossible :", error);
-          stopArtistPreview(true);
-        }
-      });
+    // Identical Pack.js pattern: the track row can be tapped, while links
+    // (the pack price) never trigger playback. Desktop cover click works too.
+    row.addEventListener("click", (event) => {
+      if (event.target.closest("button, a")) return;
+      button.click();
     });
+
+    button.addEventListener("click", () => {
+      if (activePreview?.button === button) {
+        stopArtistPreview();
+        return;
+      }
+      stopArtistPreview();
+      const limit = Math.max(1, Math.min(30, artistSafeNumber(row.dataset.previewLimit, 30)));
+      const audio = new Audio(button.dataset.audio);
+      audio.preload = "metadata";
+      const feedback = row.querySelector(".artist-track-error");
+      if (feedback) feedback.hidden = true;
+      row.classList.add("is-playing");
+      updateArtistPreviewButton(button, true, limit);
+
+      const onTimeUpdate = () => {
+        if (!activePreview || activePreview.audio !== audio) return;
+        const timer = button.querySelector(".artist-track-preview-time");
+        if (timer) timer.textContent = String(Math.max(0, Math.ceil(limit - audio.currentTime)));
+        if (audio.currentTime >= limit) stopArtistPreview();
+      };
+      const onEnded = () => stopArtistPreview();
+      const onError = () => {
+        if (activePreview?.audio !== audio) return;
+        stopArtistPreview();
+        if (feedback) feedback.hidden = false;
+      };
+      activePreview = { audio, button, row, limit, onTimeUpdate, onEnded, onError };
+      audio.addEventListener("timeupdate", onTimeUpdate);
+      audio.addEventListener("ended", onEnded);
+      audio.addEventListener("error", onError);
+
+      // iPhone Safari requires play() directly within the click gesture.
+      // No fetch or metadata await before starting the public preview.
+      audio.play().catch(onError);
+    });
+  });
 }
 
 async function loadPublicArtist() {
@@ -707,6 +781,7 @@ async function loadPublicArtist() {
     updateArtistSeo(publicArtist);
 
     renderArtistPage();
+    setupArtistFollow();
   } catch (error) {
     console.error("Erreur profil artiste public :", error);
     renderArtistFailure(

@@ -429,3 +429,22 @@
   outline: 2px solid rgba(96, 220, 255, 0.9);
   outline-offset: 3px;
 }
+
+/* V1 — personal notifications, independent of the missions layout */
+.sonara-inbox-button {position:relative;}
+.sonara-inbox-count {position:absolute;top:1px;right:0;min-width:17px;padding:2px 4px;border-radius:20px;background:#67dfff;color:#071523;font:700 11px/1.1 Inter,Arial,sans-serif;}
+.sonara-inbox-count[hidden],.sonara-inbox-dialog [hidden]{display:none!important;}
+.sonara-inbox-dialog {box-sizing:border-box;width:min(440px,calc(100vw - 24px));max-height:80vh;margin:auto;padding:20px;border:1px solid #314356;border-radius:22px;background:#101b2c;color:#f5faff;box-shadow:0 20px 70px #0008;font-family:Inter,Arial,sans-serif;overflow:auto;}
+.sonara-inbox-dialog::backdrop {background:#020811ad;}
+.sonara-inbox-heading,.sonara-inbox-tabs {display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:14px;}
+.sonara-inbox-heading h2{font-size:20px;margin:0;}
+.sonara-inbox-dialog button{cursor:pointer;color:inherit;background:#18283a;border:1px solid #33475e;border-radius:10px;padding:9px 12px;font:inherit;}
+.sonara-inbox-tabs button{flex:1;min-width:0;overflow-wrap:anywhere;}
+.sonara-inbox-tabs button[aria-pressed="true"]{border-color:#67dfff;color:#67dfff;}
+.sonara-inbox-dialog [data-read]{font-size:12px;margin-bottom:10px;}
+.sonara-inbox-list{display:grid;gap:8px;}
+.sonara-inbox-list p{color:#b4c3d4;font-size:14px;}
+.sonara-inbox-item{display:grid;gap:5px;border:1px solid #2a3c50;border-radius:12px;padding:12px;text-decoration:none;color:#f5faff;overflow-wrap:anywhere;}
+.sonara-inbox-item>span{font-size:13px;color:#b8c6d6;}
+.sonara-inbox-item.is-unread{border-inline-start:3px solid #67dfff;background:#142b40;}
+@media(max-width:560px){.dynamic-header:has(.sonara-inbox-button) .dynamic-header-title{max-width:31vw;}.dynamic-header:has(.sonara-inbox-button) .dynamic-header-actions{gap:4px;}}

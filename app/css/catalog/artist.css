@@ -354,51 +354,79 @@ body.artist-public-page .artist-public-content {
    Tracks / sons
 ------------------------- */
 
-.artist-track-list {
-  display: grid;
-  gap: 4px;
-  overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.075);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.025);
-}
-
+/* Match the Pack.js / Library.js track grid while keeping Artist's own classes. */
+.artist-track-table-header,
 .artist-track-row {
   display: grid;
-  grid-template-columns: 42px 52px minmax(0, 1fr) minmax(110px, 0.55fr) 72px 88px;
-  gap: 12px;
+  grid-template-columns: 42px minmax(0, 1.75fr) minmax(0, 1fr) 88px 108px;
+  gap: clamp(12px, 1.55vw, 22px);
   align-items: center;
-  min-height: 70px;
-  padding: 8px 14px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
-  transition: background 150ms ease;
+  width: 100%;
+  min-width: 0;
 }
 
-.artist-track-row:last-child {
-  border-bottom: 0;
-}
-
-.artist-track-row:hover,
-.artist-track-row.is-playing {
-  background: rgba(255, 255, 255, 0.055);
-}
-
-.artist-track-index {
-  color: rgba(255, 255, 255, 0.32);
+.artist-track-table-header {
+  padding: 0 14px 12px;
+  color: rgba(220, 238, 249, .48);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 720;
+  letter-spacing: .035em;
+  text-transform: uppercase;
+  border-bottom: 1px solid rgba(255, 255, 255, .085);
+}
+
+.artist-track-table-header > :first-child,
+.artist-track-table-header > :nth-child(4),
+.artist-track-table-header > :nth-child(5) {
   text-align: center;
 }
 
-.artist-track-cover-wrap {
-  position: relative;
-  width: 52px;
-  height: 52px;
-  overflow: hidden;
-  border-radius: 10px;
-  background: #18191d;
-}
+.artist-track-list { min-width: 0; }
 
+.artist-track-row {
+  position: relative;
+  min-height: 74px;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+  background: transparent;
+  transition: background .16s ease, border-color .16s ease, transform .16s ease;
+  cursor: pointer;
+}
+.artist-track-row + .artist-track-row { margin-top: 3px; }
+.artist-track-row:hover, .artist-track-row.is-playing {
+  border-color: rgba(109, 210, 255, .12);
+  background: linear-gradient(90deg, rgba(37, 174, 255, .08), rgba(94, 79, 255, .03));
+}
+.artist-track-index {
+  margin: 0;
+  color: rgba(223, 241, 252, .42);
+  font-size: 12px;
+  font-weight: 680;
+  text-align: center;
+}
+.artist-track-title-column {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.artist-track-preview {
+  position: relative;
+  display: block;
+  flex: 0 0 56px;
+  width: 56px;
+  height: 56px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: #11151c;
+  color: #fff;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
 .artist-track-cover,
 .artist-track-cover-fallback {
   position: absolute;
@@ -406,108 +434,99 @@ body.artist-public-page .artist-public-content {
   width: 100%;
   height: 100%;
 }
-
 .artist-track-cover {
   z-index: 1;
   display: block;
   object-fit: cover;
 }
-
 .artist-track-cover-fallback {
   display: grid;
   place-items: center;
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, .48);
 }
-
-.artist-track-cover-fallback svg {
-  width: 20px;
-  height: 20px;
+.artist-track-cover-fallback svg { width: 20px; height: 20px; }
+.artist-track-preview-symbol {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 7, 18, .45);
+  opacity: 0;
+  transition: opacity .16s ease;
+  pointer-events: none;
 }
-
-.artist-track-main {
-  min-width: 0;
+.artist-track-preview-symbol svg { width: 22px; height: 22px; filter: drop-shadow(0 1px 4px #000); }
+.artist-track-preview:hover .artist-track-preview-symbol,
+.artist-track-preview:focus-visible .artist-track-preview-symbol,
+.artist-track-preview.is-playing .artist-track-preview-symbol { opacity: 1; }
+.artist-track-preview-time {
+  position: absolute;
+  z-index: 3;
+  right: 3px;
+  bottom: 3px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  background: rgba(0, 7, 18, .75);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
-
-.artist-track-title,
-.artist-track-pack {
+.artist-track-preview:disabled { opacity: .42; cursor: default; }
+.artist-track-preview:focus-visible { outline: 2px solid #59dfff; outline-offset: 3px; }
+.artist-track-main { min-width: 0; }
+.artist-track-title, .artist-track-credit-mobile, .artist-track-credit-desktop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 .artist-track-title {
   margin: 0;
-  color: #ffffff;
+  color: rgba(255, 255, 255, .96);
   font-size: 14px;
-  font-weight: 750;
+  font-weight: 760;
 }
-
-.artist-track-pack {
-  margin: 4px 0 0;
-  color: rgba(255, 255, 255, 0.4);
-  font-size: 11px;
+.artist-track-credit-mobile { display: none; }
+.artist-track-credit-desktop {
+  margin: 0;
+  color: rgba(224, 239, 248, .58);
+  font-size: 13px;
+  font-weight: 600;
 }
-
-.artist-track-pack-link {
+.artist-track-duration {
+  color: rgba(224, 239, 248, .56);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.artist-track-price {
   min-width: 0;
-  overflow: hidden;
-  color: rgba(255, 255, 255, 0.48);
-  font-size: 11px;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.artist-track-pack-link:hover {
-  color: #ffffff;
-}
-
-.artist-track-preview {
   min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.055);
-  color: #ffffff;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .025);
+  color: rgba(247, 252, 255, .86);
+  font-size: 12px;
+  font-weight: 750;
+  text-decoration: none;
   cursor: pointer;
 }
-
-.artist-track-preview svg {
-  width: 15px;
-  height: 15px;
+.artist-track-price:hover { border-color: rgba(99, 232, 255, .34); background: rgba(41, 180, 255, .09); }
+.artist-track-error {
+  grid-column: 2 / -1;
+  margin: -5px 0 0;
+  color: #ffb2bd;
+  font-size: 12px;
 }
-
-.artist-track-preview:disabled {
-  opacity: 0.34;
-  cursor: default;
-}
-
-.artist-track-preview-time {
-  min-width: 18px;
-  font-size: 10px;
-  font-weight: 750;
-  color: rgba(255, 255, 255, 0.65);
-}
-
-.artist-track-price {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(104, 223, 255, 0.22);
-  border-radius: 999px;
-  background: rgba(67, 192, 255, 0.08);
-  color: #87e7ff;
-  font-size: 11px;
-  font-weight: 800;
-  text-decoration: none;
-}
-
-.artist-track-price:hover {
-  background: rgba(67, 192, 255, 0.15);
+.artist-track-error[hidden] { display: none !important; }
+@media (hover: none), (pointer: coarse) {
+  .artist-track-preview-symbol { opacity: .9; background: rgba(0, 7, 18, .22); }
 }
 
 /* -------------------------
@@ -752,43 +771,37 @@ body.artist-public-page .artist-public-content {
     margin-bottom: 14px;
   }
 
-  .artist-track-list {
-    border-radius: 16px;
-  }
-
+  .artist-track-table-header { display: none; }
   .artist-track-row {
-    grid-template-columns: 50px minmax(0, 1fr) 64px;
-    gap: 9px;
-    min-height: 68px;
-    padding: 8px 9px;
+    grid-template-columns: 24px minmax(0, 1fr) minmax(68px, auto);
+    column-gap: 10px;
+    min-height: 76px;
+    padding: 9px 0;
+    border: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, .075);
+    border-radius: 0;
   }
-
-  .artist-track-index,
-  .artist-track-pack-link {
-    display: none;
+  .artist-track-row:first-child { border-top: 1px solid rgba(255, 255, 255, .075); }
+  .artist-track-row.is-playing {
+    margin-inline: -8px;
+    width: calc(100% + 16px);
+    padding-inline: 8px;
+    border-color: transparent;
+    border-radius: 14px;
   }
-
-  .artist-track-cover-wrap {
-    width: 50px;
-    height: 50px;
+  .artist-track-index { font-size: 12px; }
+  .artist-track-title-column { gap: 10px; }
+  .artist-track-preview { flex-basis: 56px; width: 56px; height: 56px; }
+  .artist-track-credit-mobile {
+    display: block;
+    margin: 4px 0 0;
+    color: rgba(255, 255, 255, .5);
+    font-size: 12px;
+    font-weight: 500;
   }
-
-  .artist-track-preview {
-    width: 62px;
-    min-height: 38px;
-  }
-
-  .artist-track-price {
-    grid-column: 2 / 4;
-    justify-self: start;
-    min-height: 30px;
-    margin-top: -3px;
-    padding: 0 11px;
-  }
-
-  .artist-pack-card {
-    flex-basis: min(44vw, 190px);
-  }
+  .artist-track-credit-desktop, .artist-track-duration { display: none; }
+  .artist-track-price { min-height: 36px; font-size: 12px; }
+  .artist-track-error { grid-column: 2 / -1; }
 
   /*
     Même bottom bar que la Home : elle reste réellement en bas,
@@ -896,20 +909,12 @@ body.artist-public-page .artist-public-content {
     font-size: 12px;
   }
 
-  .artist-track-row {
-    grid-template-columns: 44px minmax(0, 1fr) 58px;
-    gap: 8px;
-    padding-inline: 8px;
-  }
-
-  .artist-track-cover-wrap {
-    width: 44px;
-    height: 44px;
-  }
-
-  .artist-track-preview {
-    width: 56px;
-  }
+  .artist-track-row { grid-template-columns: 19px minmax(0, 1fr) minmax(64px, auto); gap: 8px; }
+  .artist-track-title-column { gap: 8px; }
+  .artist-track-preview { flex-basis: 47px; width: 47px; height: 47px; }
+  .artist-track-title { font-size: 13px; }
+  .artist-track-credit-mobile { font-size: 11px; }
+  .artist-track-price { min-height: 34px; padding: 6px 8px; font-size: 11px; }
 
   .artist-pack-card {
     flex-basis: 46vw;
@@ -934,20 +939,8 @@ body.artist-public-page .artist-public-content {
     font-size: clamp(44px, 7.5vw, 62px);
   }
 
-  .artist-track-row {
-    grid-template-columns: 58px minmax(0, 1fr) minmax(120px, 0.5fr) 72px 84px;
-  }
+  .artist-track-row { grid-template-columns: 30px minmax(0, 1fr) 100px; }
 
-  .artist-track-index,
-  .artist-track-pack-link {
-    display: initial;
-  }
-
-  .artist-track-price {
-    grid-column: auto;
-    margin-top: 0;
-    justify-self: stretch;
-  }
 }
 
 /* PC portables compacts / petits Mac */
@@ -1005,8 +998,8 @@ body.artist-public-page .artist-public-content {
     font-size: 15px;
   }
 
-  .artist-track-row {
-    grid-template-columns: 48px 64px minmax(0, 1fr) minmax(180px, 0.45fr) 104px 104px;
+  .artist-track-table-header, .artist-track-row {
+    grid-template-columns: 48px minmax(0, 1.75fr) minmax(0, 1fr) 104px 120px;
   }
 }
 
@@ -1096,4 +1089,63 @@ a.sonara-pack-book-card,
 }
 .artist-public-avatar-certification .artist-public-reward-badge {
   display: block;
+}
+
+/* V1 — profil artiste : sobriété, sans modification de la Pre-V1. */
+.is-artist-follow-v1 .artist-public-hero {
+  background: transparent;
+  border-color: rgba(255,255,255,.09);
+  box-shadow: none;
+}
+.is-artist-follow-v1 .artist-public-photo,
+.is-artist-follow-v1 .artist-pack-cover {
+  box-shadow: none;
+  border-radius: 16px;
+}
+.is-artist-follow-v1 .artist-public-photo-fallback { background: #222225; }
+.is-artist-follow-v1 .artist-public-eyebrow { color: #b7b7bf; font-weight: 600; letter-spacing: .10em; }
+.is-artist-follow-v1 .artist-public-name { font-weight: 750; letter-spacing: -.045em; line-height: 1.06; }
+.is-artist-follow-v1 .artist-public-stats { color: #bcbcc4; font-weight: 500; }
+.is-artist-follow-v1 .artist-public-stats strong { color: #f1f1f3; font-weight: 650; }
+.is-artist-follow-v1 .artist-public-actions { align-items: center; gap: 10px; }
+.is-artist-follow-v1 .artist-subscribe-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 144px;
+  min-height: 46px;
+  padding: 10px 24px;
+  border: 1px solid #f2f2f4;
+  border-radius: 999px;
+  background: #f2f2f4;
+  color: #161619;
+  font-weight: 650;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.is-artist-follow-v1 .artist-subscribe-button:hover:not(:disabled) { background: #dcdce1; border-color: #dcdce1; }
+.is-artist-follow-v1 .artist-subscribe-button[aria-pressed="true"],
+.is-artist-follow-v1 .artist-follow-bell {
+  color: #f1f1f3;
+  border-color: rgba(255,255,255,.22);
+  background: #27272b;
+}
+.is-artist-follow-v1 .artist-subscribe-button[aria-pressed="true"]:hover:not(:disabled),
+.is-artist-follow-v1 .artist-follow-bell:hover:not(:disabled) { background: #38383e; border-color: rgba(255,255,255,.34); }
+.is-artist-follow-v1 .artist-follow-bell { min-width: 46px; width: 46px; height: 46px; padding: 0; flex: 0 0 46px; }
+.is-artist-follow-v1 .artist-follow-bell svg { width: 20px; height: 20px; }
+.is-artist-follow-v1 .artist-subscribe-button:disabled { opacity: .55; cursor: not-allowed; }
+.is-artist-follow-v1 .artist-subscribe-button:focus-visible { outline: 2px solid #f2f2f4; outline-offset: 4px; }
+.is-artist-follow-v1 [data-artist-notifications][hidden],
+.is-artist-follow-v1 [data-artist-follow-status][hidden],
+.is-artist-follow-v1 [data-bell-off][hidden] { display: none !important; }
+.is-artist-follow-v1 .artist-follow-status { margin: 10px 0 0; color: #bcbcc4; font-size: 13px; line-height: 1.45; }
+.is-artist-follow-v1 .artist-track-row:hover,
+.is-artist-follow-v1 .artist-track-row.is-playing { background: rgba(255,255,255,.055); border-color: rgba(255,255,255,.09); }
+.is-artist-follow-v1 .artist-pack-card:hover .artist-pack-cover { box-shadow: none; }
+@media (max-width: 899px) {
+  .is-artist-follow-v1 .artist-public-hero { background: transparent; border: 0; }
+  .is-artist-follow-v1 .artist-subscribe-button { min-width: 128px; padding-inline: 18px; }
+  .is-artist-follow-v1 .artist-follow-bell { min-width: 46px; padding: 0; }
 }

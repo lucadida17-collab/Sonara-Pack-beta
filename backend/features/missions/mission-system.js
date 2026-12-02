@@ -1,5 +1,8 @@
 "use strict";
 
+const { isV1Launched } = require("../../config/v2-mode");
+const { buildCreatorAcquisitionAnalytics } = require("../creator/creator-analytics");
+
 const MISSION_MODES = Object.freeze({
   PRE_V1_MANUAL: "PRE_V1_MANUAL",
   V1_DYNAMIC: "V1_DYNAMIC"
@@ -61,8 +64,11 @@ const V1_DYNAMIC_CONFIG = Object.freeze({
   ])
 });
 
-function resolveMissionMode(value = process.env.SONARA_MISSION_MODE) {
-  return String(value || "").trim().toUpperCase() === MISSION_MODES.V1_DYNAMIC
+function resolveMissionMode(value, { environment = "main" } = {}) {
+  // Explicit internal modes remain available for historical tests. Runtime
+  // routes use the same launch policy as the commercial configuration.
+  if (value === MISSION_MODES.V1_DYNAMIC || value === MISSION_MODES.PRE_V1_MANUAL) return value;
+  return isV1Launched(String(environment).trim().toLowerCase())
     ? MISSION_MODES.V1_DYNAMIC
     : MISSION_MODES.PRE_V1_MANUAL;
 }
@@ -166,11 +172,87 @@ function createRewardTemplate({ type = null, value = null, duration = null, tier
   return { type, value, duration, tier };
 }
 
+function count(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : 0;
+}
+
+function selectPublishedArtistPacks(packs, account) {
+  const ids = new Set([account?.id, account?.accountId].filter(Boolean).map(String));
+  const seen = new Set();
+  return (Array.isArray(packs) ? packs : []).filter(pack => {
+    const id = String(pack?.id || "");
+    const allowed = id && !seen.has(id) && pack.status === "approved" &&
+      pack.moderationHidden !== true && String(pack.contentType || "audio").toLowerCase() === "audio" &&
+      [pack.artistId, pack.accountId, pack.artistAccountId, pack.artistProfile?.accountId]
+        .filter(Boolean).some(value => ids.has(String(value)));
+    if (allowed) seen.add(id);
+    return allowed;
+  });
+}
+
+function missionAcquisitionQuery(packs) {
+  const packIds = packs.map(pack => String(pack.id));
+  const trackIds = packs.flatMap(pack => (Array.isArray(pack.tracks) ? pack.tracks : [])
+    .map(track => String(track?.id || "")).filter(Boolean));
+  const clauses = [];
+  if (packIds.length) clauses.push({ "accounts.downloadedPacks": { $in: packIds } });
+  if (trackIds.length) clauses.push({ "accounts.downloadedTracks": { $in: trackIds } });
+  return clauses.length ? { $or: clauses } : null;
+}
+
+function buildV1MissionMetrics(packs, roots, artistResult) {
+  // Exclude the artist's own root account, including its alternate accounts.
+  const ownRootId = String(artistResult?.rootUser?.id || "");
+  const ownIds = new Set([artistResult?.account?.id, artistResult?.account?.accountId]
+    .filter(Boolean).map(String));
+  const externalRoots = (Array.isArray(roots) ? roots : [])
+    .filter(root => !ownRootId || String(root?.id || "") !== ownRootId)
+    .map(root => ({ ...root, accounts: (Array.isArray(root?.accounts) ? root.accounts : [])
+      .filter(account => ![account?.id, account?.accountId].filter(Boolean).some(id => ownIds.has(String(id)))) }));
+  const { totals } = buildCreatorAcquisitionAnalytics(externalRoots, packs);
+  return { publishedPacks: packs.length, downloads: totals.downloadCount, uniqueAudience: totals.uniqueAudienceCount };
+}
+
+// Cumulative milestones, stable until reached. No new reward entitlement:
+// the existing Pre-V1 badge/boost remains independent of these objectives.
+const V1_MILESTONES = Object.freeze({
+  creation: Object.freeze([1, 3, 5, 8, 12, 20, 40]),
+  downloads: Object.freeze([1, 5, 10, 25, 50, 100, 250, 500, 1000, 5000]),
+  audience: Object.freeze([1, 3, 5, 10, 25, 50, 100, 250, 500, 1000])
+});
+function nextMilestone(value, milestones, step) {
+  return milestones.find(target => target > value) || (Math.floor(value / step) + 1) * step;
+}
+function createV1Missions(metrics = {}) {
+  const published = count(metrics.publishedPacks);
+  const downloads = count(metrics.downloads);
+  const audience = count(metrics.uniqueAudience);
+  const difficultyTier = resolveArtistDifficultyTier({ publishedPacks: published, downloads });
+  const score = { EASY: 20, MEDIUM: 55, HARD: 75, EXCEPTIONAL: 95 }[difficultyTier];
+  const make = (family, category, title, description, unit, current, milestones, step) => {
+    const target = nextMilestone(current, milestones, step);
+    return {
+      id: `v1_${family}_${target}`, category, title, description: description(target), unit,
+      difficultyScore: score, difficultyTier, rewardTier: "NONE", rewardType: "NONE",
+      ...createMissionProgress(current, target), state: missionState(current, target),
+      reward: { defined: false, type: "NONE", value: null, duration: null }
+    };
+  };
+  const creation = make("creation", "CREATION", published ? "Développer votre catalogue" : "Publier votre premier pack",
+    target => `Atteignez ${target} pack(s) audio publié(s) et approuvé(s).`, "published_packs", published, V1_MILESTONES.creation, 20);
+  if (!published && V1_DYNAMIC_CONFIG.newArtistStartsWithIntroMission) return [creation];
+  return [creation,
+    make("downloads", "DOWNLOADS", "Faire découvrir vos morceaux", target => `Atteignez ${target} acquisition(s) de vos packs ou morceaux.`, "acquisitions", downloads, V1_MILESTONES.downloads, 1000),
+    make("audience", "AUDIENCE", "Développer votre audience", target => `Atteignez ${target} compte(s) ayant acquis vos contenus.`, "unique_audience", audience, V1_MILESTONES.audience, 500)
+  ].slice(0, V1_DYNAMIC_CONFIG.maxActiveMissions);
+}
+
 function createV1DynamicArchitecture(metrics = {}) {
-  const newArtist = Number(metrics.publishedPacks || 0) === 0;
+  const newArtist = count(metrics.publishedPacks) === 0;
   return {
     enabled: true,
-    generatedMissions: [],
+    generatedMissions: createV1Missions(metrics),
     maxActiveMissions: V1_DYNAMIC_CONFIG.maxActiveMissions,
     introductionOnly: newArtist && V1_DYNAMIC_CONFIG.newArtistStartsWithIntroMission,
     difficulty: resolveArtistDifficultyTier(metrics),
@@ -183,9 +265,8 @@ function createV1DynamicArchitecture(metrics = {}) {
   };
 }
 
-function buildMissionPayload({ activity = {}, mode } = {}) {
-  const missionMode = resolveMissionMode(mode);
-
+function buildMissionPayload({ activity = {}, mode, metrics = {}, environment } = {}) {
+  const missionMode = resolveMissionMode(mode, { environment });
   if (missionMode === MISSION_MODES.PRE_V1_MANUAL) {
     return {
       mode: missionMode,
@@ -195,15 +276,13 @@ function buildMissionPayload({ activity = {}, mode } = {}) {
       dynamic: null
     };
   }
-
+  const dynamic = createV1DynamicArchitecture(metrics);
   return {
     mode: missionMode,
     dynamicEngineEnabled: true,
     maxActiveMissions: V1_DYNAMIC_CONFIG.maxActiveMissions,
-    missions: [],
-    dynamic: createV1DynamicArchitecture({
-      publishedPacks: activity.preV1PublishedPacks || 0
-    })
+    missions: dynamic.generatedMissions,
+    dynamic
   };
 }
 
@@ -219,5 +298,9 @@ module.exports = {
   resolveArtistDifficultyTier,
   createRewardTemplate,
   createV1DynamicArchitecture,
-  buildMissionPayload
+  buildMissionPayload,
+  createV1Missions,
+  selectPublishedArtistPacks,
+  missionAcquisitionQuery,
+  buildV1MissionMetrics
 };

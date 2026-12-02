@@ -109,6 +109,9 @@ const mainPaymentsSwitch = false;
 const {
   buildMissionPayload,
   resolveMissionMode,
+  selectPublishedArtistPacks,
+  buildV1MissionMetrics,
+  missionAcquisitionQuery,
 } = require("./backend/features/missions/mission-system");
 const {
   grantMissionRewardOnce,
@@ -7234,9 +7237,20 @@ app.get("/api/creator/missions/:artistId", async (req, res) => {
       preV1BadgeEligible: false,
     };
 
-    const missionMode = resolveMissionMode();
-    let payload = buildMissionPayload({ activity, mode: missionMode });
+    const missionMode = resolveMissionMode(undefined, { environment: "main" });
     const artistResult = await findRootAndAccountById(requestedArtistId);
+    let metrics = {};
+    if (missionMode === "V1_DYNAMIC") {
+      if (!artistResult?.account || !isCreatorAccountActive(artistResult.account) ||
+          ![artistResult.account.id, artistResult.account.accountId].filter(Boolean).map(String).includes(String(req.sonaraIdentity?.accountId || ""))) {
+        return res.status(403).json({ success: false, message: "Artiste non autorisé." });
+      }
+      const published = selectPublishedArtistPacks(packs, artistResult.account);
+      const query = missionAcquisitionQuery(published);
+      const roots = query ? await usersCollection.find(query).toArray() : [];
+      metrics = buildV1MissionMetrics(published, roots, artistResult);
+    }
+    let payload = buildMissionPayload({ activity, mode: missionMode, metrics });
     if (artistResult?.account) {
       let rewardChanged = false;
       const seniorityGrant = maybeGrantPreV1SeniorityReward(

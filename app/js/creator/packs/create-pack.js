@@ -6,7 +6,9 @@ if (!CreatePack) {
 }
 
 function createPackTranslate(value) {
-  return window.SonaraI18n?.t?.(value) || value;
+  // Le moteur DOM traduit la source française une seule fois, y compris les
+  // messages asynchrones. Garder la source permet de changer de langue à chaud.
+  return value;
 }
 
 
@@ -612,7 +614,7 @@ function renderImageDropzone(inputId, file, title, subtitle, asPackBook = false)
           <span class="cover-picker-camera">${cameraIcon()}</span>
           <span>
             <strong>Changer la cover</strong>
-            <small>${escapeHtml(file.name)}</small>
+            <small data-user-content>${escapeHtml(file.name)}</small>
           </span>
         </span>
       ` : `
@@ -1328,7 +1330,7 @@ function renderTrackCard(track, index) {
       <header class="track-card-header">
         <div>
           <p>TRACK ${index + 1}</p>
-          <h3>${escapeHtml(track.title || `Nouvelle track ${index + 1}`)}</h3>
+          <h3 ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Nouvelle track ${index + 1}`)}</h3>
         </div>
 
         ${packData.tracks.length > 1 ? `
@@ -1458,7 +1460,7 @@ function renderImageDropzone(inputId, file, title, subtitle, asPackBook = false)
           <span class="cover-picker-camera">${cameraIcon()}</span>
           <span>
             <strong>Changer la cover</strong>
-            <small>${escapeHtml(file.name)}</small>
+            <small data-user-content>${escapeHtml(file.name)}</small>
           </span>
         </span>
       ` : `
@@ -1496,8 +1498,8 @@ function renderAudioDropzone(inputId, file, duration, coverFile, trackTitle) {
             </div>
 
             <div class="sonara-track-meta">
-              <strong class="sonara-preview-title">${escapeHtml(trackTitle)}</strong>
-              <span>${escapeHtml(file.name)}</span>
+              <strong class="sonara-preview-title" data-user-content>${escapeHtml(trackTitle)}</strong>
+              <span data-user-content>${escapeHtml(file.name)}</span>
               <small>${formatFileSize(file.size)}${duration ? ` · ${formatDuration(duration)}` : ""}</small>
             </div>
 
@@ -1540,9 +1542,14 @@ function bindTrackCards() {
     titleInput.addEventListener("input", () => {
       track.title = titleInput.value;
       const nextTitle = titleInput.value.trim() || `Nouvelle track ${index + 1}`;
-      card.querySelector("h3").textContent = nextTitle;
+      const titleHeading = card.querySelector("h3");
+      titleHeading.toggleAttribute("data-user-content", !!titleInput.value.trim());
+      titleHeading.textContent = nextTitle;
       const previewTitle = card.querySelector(".sonara-preview-title");
-      if (previewTitle) previewTitle.textContent = nextTitle;
+      if (previewTitle) {
+        previewTitle.toggleAttribute("data-user-content", !!titleInput.value.trim());
+        previewTitle.textContent = nextTitle;
+      }
       clearTrackError(card, "title");
       });
 
@@ -1642,7 +1649,7 @@ function renderAudioPrice() {
         <strong class="global-price-preview">
           ${packData.globalIsFree ? "Gratuit" : `${displayedPrice.toFixed(2)} €`}
         </strong>
-        <small>Base automatique : ${tracksTotal.toFixed(2)} € · ${packData.tracks.length} track${packData.tracks.length > 1 ? "s" : ""}</small>
+        <small>Base automatique : ${tracksTotal.toFixed(2)} € · ${packData.tracks.length} morceau(x)</small>
 
         <div class="global-price-control ${packData.globalIsFree ? "is-free" : ""}">
           <button type="button" class="global-price-step" data-price-step="-1" aria-label="Baisser le prix de 1 euro">−</button>
@@ -1852,7 +1859,7 @@ function renderPreviewSettings() {
           const start = Math.min(max, Math.max(0, Number(track.previewStart) || 0));
           const manual = track.previewMode === "manual";
           return `<article class="create-preview-track" data-preview-index="${index}">
-            <div class="create-preview-track-head"><strong>${escapeHtml(track.title || `Morceau ${index + 1}`)}</strong><small>30 s maximum · Fondu 5 s au début et à la fin</small></div>
+            <div class="create-preview-track-head"><strong ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Morceau ${index + 1}`)}</strong><small>30 s maximum · Fondu 5 s au début et à la fin</small></div>
             <div class="create-preview-modes" role="group" aria-label="Sélection du temps fort">
               <label><input type="radio" name="previewMode_${index}" value="auto" ${manual ? "" : "checked"}> Laisser Sonara choisir</label>
               <label><input type="radio" name="previewMode_${index}" value="manual" ${manual ? "checked" : ""}> Choisir mon passage</label>
@@ -1990,24 +1997,24 @@ function updateCreatePackLicensePreview(form) {
   preview.innerHTML = `
     <header class="create-license-preview-head">
       <span>LICENCE V1</span>
-      <strong>${escapeHtml(license.name || "Licence Sonara")}</strong>
+      <strong ${license.name && license.name !== "Licence standard Sonara" ? "data-user-content" : ""}>${escapeHtml(license.name || "Licence Sonara")}</strong>
     </header>
     <div class="create-license-preview-columns">
       <section>
         <h3>Vous pouvez</h3>
         <ul>${permissions.length
-          ? permissions.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
+          ? permissions.map((item, index) => `<li ${index >= CREATE_PACK_LICENSE_PERMISSIONS.filter(([key]) => license.permissions[key]).length ? "data-user-content" : ""}>${escapeHtml(item)}</li>`).join("")
           : "<li>Aucune permission sélectionnée.</li>"}</ul>
       </section>
       <section class="is-restricted">
         <h3>Interdit</h3>
         <ul>${restrictions.length
-          ? restrictions.map((item) => `<li>${escapeHtml(item)}</li>`).join("")
+          ? restrictions.map((item, index) => `<li ${index >= CREATE_PACK_LICENSE_RESTRICTIONS.filter(([key]) => license.restrictions[key]).length ? "data-user-content" : ""}>${escapeHtml(item)}</li>`).join("")
           : "<li>Aucune restriction supplémentaire.</li>"}</ul>
       </section>
     </div>
     ${license.creditRequired ? '<p class="create-license-preview-credit">Crédit de l’artiste obligatoire.</p>' : ""}
-    ${license.customTerms ? `<p class="create-license-preview-terms">${escapeHtml(license.customTerms)}</p>` : ""}
+    ${license.customTerms ? `<p class="create-license-preview-terms" data-user-content>${escapeHtml(license.customTerms)}</p>` : ""}
   `;
   requestAnimationFrame(() => window.SonaraI18n?.refresh?.());
 }
@@ -2166,11 +2173,11 @@ function bindTrackRightsForm(form) {
       evidenceSummary.textContent = error;
     } else {
       packData.creationEvidenceFiles = files;
-      evidenceSummary.textContent = files.length ? `${files.length} ${createPackTranslate("justificatif(s) sélectionné(s)")}` : "";
+      evidenceSummary.textContent = files.length ? `${files.length} justificatif(s) sélectionné(s)` : "";
     }
   });
   if (evidenceSummary && packData.creationEvidenceFiles.length) {
-    evidenceSummary.textContent = `${packData.creationEvidenceFiles.length} ${createPackTranslate("justificatif(s) sélectionné(s)")}`;
+    evidenceSummary.textContent = `${packData.creationEvidenceFiles.length} justificatif(s) sélectionné(s)`;
   }
 }
 
@@ -2990,7 +2997,7 @@ function validateEverything() {
     });
     if (invalidRights !== -1) {
       return { valid: false, step: 4,
-        show: () => showFieldError("license", `${createPackTranslate("Précise les droits tiers et confirme les autorisations pour le morceau")} ${invalidRights + 1}.`) };
+        show: () => showFieldError("license", `Précise les droits tiers et confirme les autorisations pour le morceau ${invalidRights + 1}.`) };
     }
   }
 

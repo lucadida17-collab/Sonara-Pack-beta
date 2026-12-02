@@ -61,6 +61,10 @@ creatorPage.innerHTML = `
   <section class="creator-missions" aria-labelledby="creator-missions-title">
     <div class="creator-missions-heading">
       <h2 id="creator-missions-title">Missions</h2>
+      <div class="creator-missions-summary" id="creator-missions-summary" hidden>
+        <span>Missions accomplies</span>
+        <strong id="creator-missions-completed-count">0</strong>
+      </div>
     </div>
 
     <div class="creator-missions-list" id="creator-missions-list">
@@ -684,11 +688,33 @@ function creatorMissionProgressLabel(mission = {}) {
   if (mission.unit === "published_packs") {
     return { value: `${current} / ${target}`, unit: "packs publiés" };
   }
+  if (mission.unit === "acquisitions") return { value: `${current} / ${target}`, unit: "acquisitions" };
+  if (mission.unit === "unique_audience") return { value: `${current} / ${target}`, unit: "comptes" };
+  if (mission.unit === "followers") return { value: `${current} / ${target}`, unit: "Abonnés" };
   return { value: `${current} / ${target}`, unit: "" };
 }
 
-function renderCreatorMissionCard(mission = {}) {
-  const progress = Math.max(0, Math.min(100, Number(mission.progressPercent || 0)));
+const CREATOR_MISSION_DIFFICULTIES = Object.freeze({
+  EASY: { rank: 1, roman: "I", label: "Facile" },
+  MEDIUM: { rank: 2, roman: "II", label: "Intermédiaire" },
+  HARD: { rank: 3, roman: "III", label: "Difficile" },
+  EXCEPTIONAL: { rank: 4, roman: "IV", label: "Exceptionnel" }
+});
+
+function creatorMissionDifficulty(mission) {
+  const tier = String(mission?.difficultyTier || "").toUpperCase();
+  return Object.hasOwn(CREATOR_MISSION_DIFFICULTIES, tier)
+    ? CREATOR_MISSION_DIFFICULTIES[tier] : null;
+}
+
+function renderCreatorMissionCard(mission = {}, dynamic = false) {
+  const progress = Math.max(0, Math.min(100, Number(mission.progressPercent) || 0));
+  const difficulty = dynamic ? creatorMissionDifficulty(mission) : null;
+  const difficultyMarkup = difficulty ? `
+    <div class="creator-mission-difficulty">
+      <span class="creator-mission-rank" aria-hidden="true">${difficulty.roman}</span>
+      <span>${escapeCreatorMissionText(difficulty.label)}</span>
+    </div>` : "";
   const status = creatorMissionStatusLabel(mission.state);
   const completed = mission.state === "COMPLETED_WAITING_REWARD" || mission.state === "REWARDED";
   let rewardLabel = mission.reward?.label ? escapeCreatorMissionText(mission.reward.label) : "";
@@ -699,9 +725,10 @@ function renderCreatorMissionCard(mission = {}) {
   const progressLabel = creatorMissionProgressLabel(mission);
 
   return `
-    <article class="creator-mission-card ${completed ? "is-completed" : ""}" data-closeout="${mission.closeout === true}" data-initial-progress="${Math.max(0, Math.min(100, Number(mission.actualProgressPercent ?? progress) || 0))}">
+    <article class="creator-mission-card ${completed ? "is-completed" : ""}" data-difficulty="${difficulty?.rank || 0}" data-closeout="${mission.closeout === true}" data-initial-progress="${Math.max(0, Math.min(100, Number(mission.actualProgressPercent ?? progress) || 0))}">
+      ${difficultyMarkup}
       <div class="creator-mission-topline">
-        <div>
+        <div class="creator-mission-copy">
           <h3>${escapeCreatorMissionText(mission.title || "Mission")}</h3>
           <p>${escapeCreatorMissionText(mission.description || "")}</p>
         </div>
@@ -722,7 +749,10 @@ function renderCreatorMissionCard(mission = {}) {
   `;
 }
 
+let creatorMissionsDynamic = false;
+let creatorMissionsPending = false;
 async function refreshCreatorMissions(attempt = 0) {
+  if (creatorMissionsPending) return;
   const missionsList = document.querySelector("#creator-missions-list");
   if (!missionsList) return;
 
@@ -736,6 +766,7 @@ async function refreshCreatorMissions(attempt = 0) {
     return;
   }
 
+  creatorMissionsPending = true;
   try {
     const apiUrl = await waitForApiUrl();
     const controller = new AbortController();
@@ -755,14 +786,25 @@ async function refreshCreatorMissions(attempt = 0) {
       throw new Error(data.message || "Missions indisponibles.");
     }
 
-    const missions = Array.isArray(data.missions) ? data.missions : [];
+    creatorMissionsDynamic = data.dynamicEngineEnabled === true;
+    const missions = Array.isArray(data.missions) ? [...data.missions] : [];
+    if (creatorMissionsDynamic) {
+      missions.sort((a, b) => (creatorMissionDifficulty(a)?.rank ?? 99) - (creatorMissionDifficulty(b)?.rank ?? 99));
+    }
     const allClosedAndRewarded = missions.length === 2 && missions.every(
       (mission) => mission.closeout === true && mission.rewardGranted === true
     );
     missionsList.innerHTML = missions.length
-      ? missions.map(renderCreatorMissionCard).join("")
+      ? missions.map(mission => renderCreatorMissionCard(mission, creatorMissionsDynamic)).join("")
       : `<div class="creator-mission-empty">Aucune mission disponible.</div>`;
     const section = missionsList.closest(".creator-missions");
+    section?.classList.toggle("is-dynamic-missions", creatorMissionsDynamic);
+    const summary = section?.querySelector("#creator-missions-summary");
+    const summaryCount = summary?.querySelector("#creator-missions-completed-count");
+    const showSummary = creatorMissionsDynamic && Number.isSafeInteger(data.dynamic?.completedCount);
+    if (summary) summary.hidden = !showSummary;
+    if (summaryCount && showSummary) summaryCount.textContent = String(data.dynamic.completedCount);
+    window.SonaraI18n?.refresh?.();
     if (allClosedAndRewarded) {
       animateCreatorMissionCloseout(missionsList, accountId);
     } else {
@@ -777,6 +819,8 @@ async function refreshCreatorMissions(attempt = 0) {
       return;
     }
     missionsList.innerHTML = `<div class="creator-mission-empty">Missions indisponibles.</div>`;
+  } finally {
+    creatorMissionsPending = false;
   }
 }
 
@@ -1050,6 +1094,13 @@ async function renderCreatorShop() {
 
 refreshCreatorDashboardStats();
 refreshCreatorMissions();
+// Only V1 dynamic objectives refresh; never replay the historical closeout.
+document.addEventListener("visibilitychange", () => {
+  if (creatorMissionsDynamic && document.visibilityState === "visible") refreshCreatorMissions();
+});
+window.setInterval(() => {
+  if (creatorMissionsDynamic && document.visibilityState === "visible") refreshCreatorMissions();
+}, 60000);
 
 async function consumeCreatorModerationNotice() {
   const currentProfile = JSON.parse(

@@ -28,7 +28,7 @@
     "sonara-i18n-dictionaries-v4";
 
   const DICTIONARY_CONTENT_VERSION =
-    "2026-11-06-pack-stats-v1";
+    "2026-11-30-v1-creator-translations";
 
   const NETWORK_RETRY_DELAY_MS =
     450;
@@ -279,7 +279,12 @@
   }
 
   function translateElement(element) {
-    if (!(element instanceof Element) || shouldIgnoreElement(element)) return;
+    if (!(element instanceof Element)) return;
+    const isTextarea = element.tagName === "TEXTAREA";
+    // Les valeurs saisies (licences, commentaires, preuves) restent intactes.
+    // Les indications et libellés de ces champs sont néanmoins traduisibles.
+    if (shouldIgnoreElement(element) && (!isTextarea || element.isContentEditable ||
+        element.closest("[data-i18n-ignore], [translate='no']"))) return;
 
     translatedAttributes.forEach((name) => {
       if (!element.hasAttribute(name)) return;
@@ -296,7 +301,7 @@
       state.rendered = rendered;
     }
 
-    element.childNodes.forEach((node) => {
+    if (!isTextarea) element.childNodes.forEach((node) => {
       if (node.nodeType === Node.TEXT_NODE) translateTextNode(node);
     });
   }

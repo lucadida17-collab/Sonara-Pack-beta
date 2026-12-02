@@ -108,6 +108,8 @@ const {
 const {
   buildMissionPayload,
   resolveMissionMode,
+  selectPublishedArtistPacks,
+  buildV1MissionMetrics,
 } = require("./backend/features/missions/mission-system");
 const {
   grantMissionRewardOnce,
@@ -6646,6 +6648,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       });
     }
     const moderatedAt = new Date().toISOString();
+    syncLocalArtistPublications(packs);
     pack.status = status;
     pack.moderatedAt = moderatedAt;
     pack.updatedAt = moderatedAt;
@@ -6657,6 +6660,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       delete pack.rejectedAt;
     }
     writeJsonArray(packsPath, packs);
+    if (status === "approved") syncLocalArtistPublications(packs);
     deleteLocalPackNotifications(pack.id);
     if (status === "approved") {
       await licenseProtection.recordPublication({
@@ -6836,6 +6840,74 @@ function requireFounderKey(req, res, next) {
   next();
 }
 
+// V1 LOCAL: authenticated artist follows and durable mission progression.
+const localArtistProgress = require("./backend/features/missions/local-artist-progression")
+  .createLocalProgressStore(path.join(__dirname, "data", "artist-progression-local.json"));
+function eligibleFollowRoots(roots) {
+  return new Set(roots.filter(root => (root.accounts || []).some(account =>
+    String(account.status || "").toLowerCase() === "approved"))
+    .map(root => String(root.id || "")).filter(Boolean));
+}
+function localArtistPublicationContext(roots = readJsonArray(usersPath), packs = readJsonArray(packsPath)) {
+  const artists = [], publications = [];
+  for (const root of roots) for (const account of root.accounts || []) {
+    if (!isCreatorAccountActive(account)) continue;
+    const artistId = String(account.accountId || account.id || "");
+    if (!artistId) continue;
+    artists.push({artistId, name: String(account.pseudo || account.artistname || "Artiste Sonara")});
+    for (const pack of selectPublishedArtistPacks(packs, account)) {
+      publications.push({artistId,packId:String(pack.id),title:String(pack.title || pack.name || "Pack Sonara"),trackIds:[...new Set((Array.isArray(pack.tracks)?pack.tracks:[]).map(t=>String(t?.id||"")).filter(Boolean))]});
+    }
+  }
+  return {artists, publications};
+}
+function syncLocalArtistPublications(packs) {
+  if(commercialPolicy.mode!=="COMMERCIAL") return;
+  try {localArtistProgress.syncPublications(localArtistPublicationContext(undefined,packs).publications);}
+  catch(error) {console.error("Artist publication notifications LOCAL:",error.message);}
+}
+function artistFollowLocal(req, res) {
+  if (commercialPolicy.mode !== "COMMERCIAL") return res.status(404).json({ success: false });
+  const rootId = String(req.sonaraIdentity?.rootId || "");
+  if (!rootId || String(req.sonaraIdentity?.account?.status || "").toLowerCase() !== "approved") {
+    return res.status(403).json({ success: false });
+  }
+  try {
+    const artist = findRootAndAccountById(req.params.targetId);
+    if (!artist?.account || !isCreatorAccountActive(artist.account)) return res.status(404).json({ success: false });
+    if (req.method === "POST" && ((typeof req.body?.following === "boolean") === (typeof req.body?.notificationsEnabled === "boolean"))) return res.status(400).json({ success: false });
+    localArtistProgress.syncPublications(localArtistPublicationContext(artist.users).publications);
+    const result = localArtistProgress.follow({
+      artistId: String(artist.account.accountId || artist.account.id),
+      rootId, ownerRootId: String(artist.rootUser.id), eligibleRoots: eligibleFollowRoots(artist.users),
+      following: req.method === "POST" ? req.body.following : undefined,
+      notificationsEnabled: req.method === "POST" ? req.body.notificationsEnabled : undefined
+    });
+    if (req.method === "POST" && !result.canFollow) return res.status(403).json({ success: false });
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("Artist follow LOCAL:", error.message);
+    return res.status(503).json({ success: false });
+  }
+}
+app.get("/api/account/artist-follow/:targetId", artistFollowLocal);
+app.post("/api/account/artist-follow/:targetId", artistFollowLocal);
+function artistInboxLocal(req,res) {
+  if (commercialPolicy.mode !== "COMMERCIAL") return res.status(404).json({success:false});
+  const rootId=String(req.sonaraIdentity?.rootId||"");
+  if(!rootId || String(req.sonaraIdentity?.account?.status||"").toLowerCase()!=="approved") return res.status(403).json({success:false});
+  const readThrough=req.method==="POST"?req.body?.readThrough:undefined;
+  if(req.method==="POST"&&(!Number.isSafeInteger(readThrough)||readThrough<0)) return res.status(400).json({success:false});
+  try {
+    const roots=readJsonArray(usersPath);
+    const result=localArtistProgress.inbox({rootId,eligibleRoots:eligibleFollowRoots(roots),...localArtistPublicationContext(roots),readThrough});
+    res.set("Cache-Control","private, no-store");
+    return res.json({success:true,...result});
+  } catch(error) {console.error("Artist inbox LOCAL:",error.message);return res.status(503).json({success:false});}
+}
+app.get("/api/account/artist-inbox",artistInboxLocal);
+app.post("/api/account/artist-inbox",artistInboxLocal);
+
 /* =========================
    MISSIONS CREATOR — SOURCE RÉELLE
 ========================= */
@@ -6866,9 +6938,31 @@ app.get("/api/creator/missions/:artistId", async (req, res) => {
       preV1BadgeEligible: false,
     };
 
-    const missionMode = resolveMissionMode();
-    let payload = buildMissionPayload({ activity, mode: missionMode });
+    const missionMode = resolveMissionMode(undefined, { environment: "local" });
     const artistResult = findRootAndAccountById(requestedArtistId);
+    let metrics = {};
+    if (missionMode === "V1_DYNAMIC") {
+      if (!artistResult?.account || !isCreatorAccountActive(artistResult.account) ||
+          ![artistResult.account.id, artistResult.account.accountId].filter(Boolean).map(String).includes(String(req.sonaraIdentity?.accountId || ""))) {
+        return res.status(403).json({ success: false, message: "Artiste non autorisé." });
+      }
+      const published = selectPublishedArtistPacks(packs, artistResult.account);
+      const roots = published.length ? readJsonArray(usersPath) : [];
+      metrics = buildV1MissionMetrics(published, roots, artistResult);
+    }
+    let payload = buildMissionPayload({ activity, mode: missionMode, metrics });
+    if (missionMode === "V1_DYNAMIC") {
+      const progression = localArtistProgress.missions({
+        artistId: String(artistResult.account.accountId || artistResult.account.id),
+        ownerRootId: String(artistResult.rootUser.id),
+        eligibleRoots: eligibleFollowRoots(artistResult.users), metrics
+      });
+      payload = { ...payload, missions: progression.missions,
+        dynamic: { ...payload.dynamic, generatedMissions: progression.missions,
+          introductionOnly: progression.board.active.length === 1 && progression.board.active[0]?.intro === true,
+          difficulty: ["EASY", "MEDIUM", "HARD", "EXCEPTIONAL"][progression.board.stage],
+          completedCount: progression.completedCount, followers: progression.followers } };
+    }
     if (artistResult?.account) {
       let rewardChanged = false;
       const seniorityGrant = maybeGrantPreV1SeniorityReward(
@@ -8025,6 +8119,7 @@ app.patch(
               success: false,
               message: "Pack lié à la contestation introuvable.",
             });
+          syncLocalArtistPublications(packs);
           pack.status = "approved";
           pack.wasPublished = true;
           pack.publishedAt = pack.publishedAt || now;
@@ -8032,6 +8127,7 @@ app.patch(
           pack.restoredAt = now;
           pack.rejectionReason = null;
           writeJsonArray(packsPath, packs);
+          syncLocalArtistPublications(packs);
           applied.push("pack_restored");
         }
       }
@@ -8605,10 +8701,12 @@ app.patch(
         const selection = applyModeratorPreviews(pack, req.body?.previews);
         if (!selection.ok) return res.status(400).json({success:false,message:selection.message});
       }
+      syncLocalArtistPublications(packs);
       pack.status = status;
       pack.moderatedAt = new Date().toISOString();
       updateLocalV1PaymentReadyOnModeration(pack, status, commercialPolicy);
       writeJsonArray(packsPath, packs);
+      if(status === "approved") syncLocalArtistPublications(packs);
 
       return res.json({ success: true, item: pack, pack });
     }
