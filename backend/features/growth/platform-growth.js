@@ -1,4 +1,5 @@
 let existingOwnerAccounts = {};
+const { registerFounderSheetFeed } = require("./founder-sheet-feed");
 try {
   existingOwnerAccounts = require("../cinematic/cinematic-export").DEFAULT_OWNERS || {};
 } catch {
@@ -372,6 +373,22 @@ function registerPlatformGrowth({
 }) {
   const runtimeEnvironment = normalizeEnvironment(environment);
   const internalAccounts = internalAccountIds(runtimeEnvironment);
+
+  registerFounderSheetFeed({
+    app,
+    environment: runtimeEnvironment,
+    internalIds: internalAccounts,
+    buildStats: (now, packs) => buildPlatformGrowth({
+      environment: runtimeEnvironment,
+      getAccounts,
+      getPacks: async () => packs,
+      now,
+      timeZone
+    }),
+    getPacks,
+    dayKey,
+    timeZone
+  });
 
   app.post("/api/platform/activity", async (req, res) => {
     try {

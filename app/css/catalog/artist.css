@@ -1093,7 +1093,7 @@ a.sonara-pack-book-card,
 
 /* V1 — profil artiste : sobriété, sans modification de la Pre-V1. */
 .is-artist-follow-v1 .artist-public-hero {
-  background: transparent;
+  background: #171719;
   border-color: rgba(255,255,255,.09);
   box-shadow: none;
 }

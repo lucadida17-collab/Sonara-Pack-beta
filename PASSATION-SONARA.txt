@@ -1,0 +1,12 @@
+SONARA PACK — PASSATION DU 7 DÉCEMBRE 2026
+Source locale : Sonara-Pack-V1-traductions-Create-missions-complet.zip
+Cette archive conserve les chemins et le contenu du code disponible dans cette copie. Ce n'est pas une nouvelle version ni une sauvegarde intégrale du PC. Aucun déploiement, aucun changement de code, aucun changement de logo effectué.
+Données locales exclues : data/ (comptes, licences, finances, statistiques détaillées, modération, sessions, etc.). Les fichiers .env, clés, dépendances NPM et ressources exclues de la copie d'origine ne sont pas fournis. Conserver ces éléments séparément et ne pas les partager.
+
+LIMITE IMPORTANTE : la copie de travail disponible ne contient pas seo-languages/ ni le dossier racine assets/ (notamment les images de marque). Sur GitHub, l'arborescence MAIN consultée au moment de la passation contient 90 pages SEO sous seo-languages/ (15 langues × 6 pages). Leur contenu n'a pas été transféré dans les ZIP : le téléchargement binaire du dépôt n'était pas accessible dans cet environnement.
+Dossier SEO MAIN : https://github.com/lucadida17-collab/Sonara-Pack-beta/tree/cd677ea65977d7fa38eae8e9741689a91d2e56c8/seo-languages
+Dépôt MAIN figé à la révision consultée : https://github.com/lucadida17-collab/Sonara-Pack-beta/tree/cd677ea65977d7fa38eae8e9741689a91d2e56c8
+Archive de cette révision sur GitHub : https://github.com/lucadida17-collab/Sonara-Pack-beta/archive/cd677ea65977d7fa38eae8e9741689a91d2e56c8.zip
+Pour compléter depuis un clone Git local, après git fetch origin main, extraire le dossier SEO depuis la révision ci-dessus avec :
+  git archive --format=zip --output=Sonara-Pack-MAIN-pages-SEO.zip cd677ea65977d7fa38eae8e9741689a91d2e56c8 seo-languages
+Ne pas écraser la V1 LOCAL avec le code de MAIN. Vérifier les fichiers manquants et les différences avant fusion.

@@ -1,0 +1,58 @@
+SONARA PACK | EXPORT STATISTIQUES MAIN | r01 | 7 décembre 2026
+
+Aucun déploiement, accès admin, script cloud activé ni donnée de production copiée.
+Le Google Sheet est privé et déjà créé.
+https://docs.google.com/spreadsheets/d/1T_MO24nX5ZsTRMS0O4b0RwvsoxjBpENu_inPJJt8Vbg/edit
+
+BASE : MAIN Pré-V1, module platform-growth.js dont le blob de base est
+30ff817addaa5729b02fa0e8ce31a2bb9e09d901. Comparer à votre version avant toute
+fusion. Deux fichiers du site concernés :
+- backend/features/growth/founder-sheet-feed.js (nouveau)
+- backend/features/growth/platform-growth.js (intégration chirurgicale ; le patch
+  d'activation de l'export est fourni à part pour éviter d'écraser vos modifications).
+
+SÉQUENCE APRÈS VALIDATION
+1. Examiner et intégrer le patch sur la branche de travail Pré-V1. Le nouveau
+   chemin n'existe pas tant que FOUNDER_STATS_SHEET_READ_TOKEN n'est pas configuré
+   sur le serveur MAIN. Vérifier la révision, puis déployer uniquement avec le
+   feu vert de Luca. Aucune modification Stripe, paiement, commission ou licence.
+2. Générer un nouveau secret aléatoire de 32 octets encodé en hexadécimal
+   (64 caractères ; p. ex. dans le terminal privé : openssl rand -hex 32).
+   Le définir dans les variables secrètes du serveur Render MAIN, sous
+   FOUNDER_STATS_SHEET_READ_TOKEN. Ne jamais le coller dans le chat, le Sheet,
+   Git ou les journaux. Ne jamais utiliser la clé admin de Founder.
+3. Depuis le Sheet privé, ouvrir Extensions → Apps Script et ajouter le fichier
+   Founder-Statistiques.gs au projet. Sous Paramètres du projet → Propriétés du
+   script, enregistrer :
+   - FOUNDER_STATS_URL : l'URL HTTPS directe du serveur API MAIN suivie de
+     /api/founder-monitoring/daily-totals, sans slash final ni paramètres.
+   - FOUNDER_STATS_SHEET_READ_TOKEN : le secret de lecture dédié de l'étape 2.
+   - FOUNDER_SPREADSHEET_ID : 1T_MO24nX5ZsTRMS0O4b0RwvsoxjBpENu_inPJJt8Vbg
+   Garder le projet Apps Script et le Sheet privés ; ne pas partager le projet
+   en édition avec des tiers puisque les éditeurs peuvent lire ses propriétés.
+4. Exécuter synchroniserFounder une fois dans Apps Script ; Luca autorise
+   Google dans son compte. Vérifier les lignes agrégées et la date de dernière
+   synchronisation. Exécuter ensuite activerSynchroQuotidienne pour créer
+   au plus un déclencheur du matin, heure de Paris. Voir les erreurs éventuelles
+   dans Exécutions. À aucun moment il ne faut exposer le Sheet sur Internet.
+5. Le Dot peut déjà accéder au fichier via Google Drive. Une fois la première
+   synchronisation réelle vérifiée, ajouter les chiffres à la veille existante,
+   avec un seul message utile et aucune notification pour des données
+   inchangées. Ne pas traiter une synchro absente comme un zéro.
+
+CONTRAT ET LIMITES
+Jours clos (Paris), fenêtre de rattrapage de 13 jours et conservation des
+400 dernières dates importées. Relancer ne double pas les lignes. Les chiffres
+de compte et de retour reprennent les définitions de Founder ; « comptes
+revenus » est unique par jour, et n'est pas un nombre de personnes uniques à
+la semaine. Un pack compté est un pack actuellement approuvé, avec une date de
+première publication et un identifiant propriétaire renseignés. Les comptes
+internes connus selon la configuration existante sont écartés. Les comptes de
+test créés dans MAIN doivent être déclarés internes pour être exclus. Aucun
+nom, e-mail, ID de compte, contenu privé ou chiffre financier n'est exporté.
+Aucun achat réel ne doit être inféré dans la Pré-V1.
+
+Vérification locale : node --test verifier.cjs. Tests de route et de script
+sur données fictives ; ni Render ni Google Apps Script n'ont été exécutés en
+production. Pour révoquer : supprimer le déclencheur et retirer ou remplacer
+le secret d'export sur le serveur et dans Apps Script.
