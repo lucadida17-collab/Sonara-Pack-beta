@@ -7,7 +7,7 @@ const { registerFounderReader } = require("./backend/features/growth/founder-rea
 
 const seed = randomBytes(32).toString("hex");
 const headers = {authorization: "Bearer " + seed};
-const routes = new Map(), app = {get:(p,h) => routes.set(p,h)};
+const routes = new Map(), app = {get:(p,h) => routes.set("GET "+p,h),post:(p,h) => routes.set("POST "+p,h)};
 const date = "2026-12-07T08:18:00.000Z";
 const stats = {
   environment:"main", timeZone:"Europe/Paris", generatedAt:date, trackedAccounts:15,
@@ -30,7 +30,7 @@ const server = http.createServer((request,response)=>{
     status:n=>{response.statusCode=n;return res;},sendStatus:n=>{response.statusCode=n;response.end();}
   };
   const path = new URL(request.url,"http://127.0.0.1").pathname;
-  const handler = request.method==="GET" && routes.get(path);
+  const handler = routes.get(request.method+" "+path);
   if (!handler) return res.sendStatus(404);
   void handler({get:k=>request.headers[k]},res);
 });
@@ -60,7 +60,28 @@ async function run(){
     const returned=JSON.stringify(view);
     assert.doesNotMatch(returned,/revenue|email|private|internal|token/i);
     assert.equal((await fetch(api,{method:"POST",headers})).status,404);
-    console.log("OK : page, clé requise, lecture MAIN agrégée, SEO, aucune écriture, aucun champ privé exposé.");
+    const login = base + "/api/founder-reader/v1/session";
+    assert.equal((await fetch(login,{method:"POST"})).status,401);
+    assert.equal((await fetch(login,{method:"POST",headers:{...headers,"sec-fetch-site":"cross-site"}})).status,403);
+    const auth = await fetch(login,{method:"POST",headers});
+    assert.equal(auth.status,204);
+    const cookie = auth.headers.get("set-cookie");
+    assert.match(cookie,/Max-Age=31536000; Secure; HttpOnly; SameSite=Strict$/);
+    assert.ok(!cookie.includes(seed));
+    const pair = cookie.split(";")[0];
+    assert.equal((await fetch(api,{headers:{cookie:pair}})).status,200);
+    assert.equal((await fetch(api,{headers:{cookie:pair.slice(0,-1)+(pair.endsWith("a")?"b":"a")}})).status,401);
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 364*24*60*60*1000;
+      assert.equal((await fetch(api,{headers:{cookie:pair}})).status,200);
+      Date.now = () => now() + 366*24*60*60*1000;
+      assert.equal((await fetch(api,{headers:{cookie:pair}})).status,401);
+    } finally { Date.now = now; }
+    registerFounderReader({app, environment:"main",token:randomBytes(32).toString("hex"),loadStats:async()=>stats,loadSeo:async()=>seo});
+    assert.equal((await fetch(api,{headers:{cookie:pair}})).status,401);
+    assert.equal((await fetch(api,{headers})).status,401);
+    console.log("OK : MAIN agrégé, SEO, session autorisée 365 j, cookie altéré/expiré/refusé après rotation, aucune écriture des données.");
   }finally{server.close();}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,9 +1,12 @@
 "use strict";
 
-const { timingSafeEqual, createHash } = require("node:crypto");
+const { timingSafeEqual, createHash, createHmac, randomBytes } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const API = "/api/founder-reader/v1/overview";
+const SESSION = "/api/founder-reader/v1/session";
+const COOKIE = "__Secure-founder-reader-v1";
+const SESSION_SECONDS = 365 * 24 * 60 * 60;
 const PAGE = "/founder-reader";
 const HEX = /^[0-9a-f]{64}$/i;
 const isoDay = x => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x);
@@ -56,6 +59,21 @@ function registerFounderReader({ app, environment, loadStats, loadSeo, token = p
     res.removeHeader("Access-Control-Allow-Origin");
     res.removeHeader("Access-Control-Allow-Credentials");
   };
+  const bearerOK = req => {
+    const m = /^Bearer ([0-9a-f]{64})$/i.exec(req.get("authorization") || "");
+    return !!m && timingSafeEqual(expected, Buffer.from(m[1], "hex"));
+  };
+  const sign = payload => createHmac("sha256", expected)
+    .update("sonara-founder-reader:browser:v1:" + payload).digest();
+  const sessionOK = req => {
+    const cookie = (req.get("cookie") || "").split(";").map(s => s.trim())
+      .find(s => s.startsWith(COOKIE + "="))?.slice(COOKIE.length + 1) || "";
+    const m = /^(\d{10})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(cookie);
+    if (!m) return false;
+    const now = Math.floor(Date.now() / 1000), expires = Number(m[1]);
+    return expires > now && expires - now <= SESSION_SECONDS &&
+      timingSafeEqual(sign(m[1] + "." + m[2]), Buffer.from(m[3], "hex"));
+  };
   let cache, pending;
   async function collect() {
     const [stats, seo] = await Promise.allSettled([loadStats(),loadSeo()]);
@@ -69,10 +87,20 @@ function registerFounderReader({ app, environment, loadStats, loadSeo, token = p
       "'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     return res.type("html").send(html);
   });
+  app.post(SESSION, (req,res) => {
+    headers(res);
+    const site = req.get("sec-fetch-site");
+    if (site && site !== "same-origin") return res.sendStatus(403);
+    if (!bearerOK(req)) return res.sendStatus(401);
+    const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+    const payload = expires + "." + randomBytes(16).toString("hex");
+    res.set("Set-Cookie", COOKIE + "=" + payload + "." + sign(payload).toString("hex") +
+      "; Path=/api/founder-reader/v1/; Max-Age=" + SESSION_SECONDS + "; Secure; HttpOnly; SameSite=Strict");
+    return res.sendStatus(204);
+  });
   app.get(API, async (req,res) => {
     headers(res);
-    const m = /^Bearer ([0-9a-f]{64})$/i.exec(req.get("authorization") || "");
-    if (!m || !timingSafeEqual(expected, Buffer.from(m[1], "hex"))) return res.sendStatus(401);
+    if (!bearerOK(req) && !sessionOK(req)) return res.sendStatus(401);
     try {
       if (cache && Date.now() - cache.at < 60_000) return res.json(cache.value);
       if (!pending) pending = collect().then(value => {
