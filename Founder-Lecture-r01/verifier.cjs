@@ -1,0 +1,66 @@
+"use strict";
+const http = require("node:http");
+const assert = require("node:assert/strict");
+const { randomBytes, createHash } = require("node:crypto");
+const { once } = require("node:events");
+const { registerFounderReader } = require("./backend/features/growth/founder-reader");
+
+const seed = randomBytes(32).toString("hex");
+const headers = {authorization: "Bearer " + seed};
+const routes = new Map(), app = {get:(p,h) => routes.set(p,h)};
+const date = "2026-12-07T08:18:00.000Z";
+const stats = {
+  environment:"main", timeZone:"Europe/Paris", generatedAt:date, trackedAccounts:15,
+  points:Array.from({length:14},(_,i)=>({date:"2026-12-"+String(i+1).padStart(2,"0"),newUsers:1,newArtists:1,returningUsers:5,returningArtists:2,revenueCents:10000,email:"private@example.invalid"})),
+  downloads:{packs:5,tracks:15,uniqueAccounts:4,internal:"private"}, accounts:["private"]
+};
+const seo = {environment:"main", summary:{indexed:10,total:12}, lastInspectionAt:date,
+  performance:{clicks:20,impressions:800,fetchedAt:date,startDate:"2026-11-09",endDate:"2026-12-06",token:"private"}};
+let calls=0;
+assert.equal(registerFounderReader({app, environment:"test",token:seed}), false);
+assert.equal(registerFounderReader({app, environment:"main",token:"invalid"}), false);
+assert.equal(routes.size,0);
+assert.equal(registerFounderReader({app, environment:"main",token:seed,loadStats:async()=>{calls++;return stats;},loadSeo:async()=>seo}),true);
+const server = http.createServer((request,response)=>{
+  const send=(content, type)=>{if(type)response.setHeader("Content-Type",type);response.end(content);};
+  const res = {
+    set:(k,v)=>response.setHeader(k,v), removeHeader:k=>response.removeHeader(k),
+    type:()=>({send:html=>send(html,"text/html; charset=utf-8")}),
+    json:value=>send(JSON.stringify(value),"application/json"),
+    status:n=>{response.statusCode=n;return res;},sendStatus:n=>{response.statusCode=n;response.end();}
+  };
+  const path = new URL(request.url,"http://127.0.0.1").pathname;
+  const handler = request.method==="GET" && routes.get(path);
+  if (!handler) return res.sendStatus(404);
+  void handler({get:k=>request.headers[k]},res);
+});
+async function run(){
+  server.listen(0,"127.0.0.1");await once(server,"listening");
+  const base="http://127.0.0.1:"+server.address().port;
+  const api=base+"/api/founder-reader/v1/overview";
+  try{
+    const page=await fetch(base+"/founder-reader");
+    assert.equal(page.status,200);
+    const html=await page.text();
+    const inline=html.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const hash=createHash("sha256").update(inline).digest("base64");
+    assert.ok(page.headers.get("content-security-policy").includes(hash));
+    assert.ok(!html.includes(seed));
+    assert.equal((await fetch(api)).status,401);
+    assert.equal((await fetch(api,{headers:{authorization:"Bearer "+randomBytes(32).toString("hex")}})).status,401);
+    assert.equal(calls,0);
+    const [a,b]=await Promise.all([fetch(api,{headers}),fetch(api,{headers})]);
+    assert.equal(a.status,200);assert.equal(b.status,200);assert.equal(calls,1);
+    assert.equal(a.headers.get("cache-control"),"private, no-store");
+    const view=await a.json();
+    assert.equal(view.stats.days.length,14);
+    assert.equal(view.stats.days[0].returningArtists,2);
+    assert.equal(view.seo.pages.indexed,10);
+    assert.equal(view.seo.searchConsole.clicks,20);
+    const returned=JSON.stringify(view);
+    assert.doesNotMatch(returned,/revenue|email|private|internal|token/i);
+    assert.equal((await fetch(api,{method:"POST",headers})).status,404);
+    console.log("OK : page, clé requise, lecture MAIN agrégée, SEO, aucune écriture, aucun champ privé exposé.");
+  }finally{server.close();}
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

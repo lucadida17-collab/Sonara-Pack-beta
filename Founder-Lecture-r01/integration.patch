@@ -1,0 +1,54 @@
+--- a/server.js
++++ b/server.js
+@@ -36,7 +36,9 @@
+ const {
+   registerFounderFinance,
+ } = require("./backend/features/finance/founder-finance");
++const { registerFounderReader } = require("./backend/features/growth/founder-reader");
+ const {
++  buildPlatformGrowth,
+   registerPlatformGrowth,
+   applyPlatformReturnActivity,
+   dayKey: platformGrowthDayKey,
+@@ -7835,6 +7837,17 @@
+   financeApi: founderFinance,
+ });
+ 
++registerFounderReader({
++  app,
++  environment: "main",
++  loadStats: () => buildPlatformGrowth({
++    environment: "main",
++    getAccounts: getRemoteFounderAccounts,
++    getPacks: () => packsCollection.find({}).toArray(),
++  }),
++  loadSeo: () => app.locals.seoRadar?.cachedSummary(),
++});
++
+ app.get("/api/founder/health", requireFounderKey, async (_req, res) => {
+   try {
+     await db.command({ ping: 1 });
+--- a/backend/features/growth/seo-radar.js
++++ b/backend/features/growth/seo-radar.js
+@@ -726,7 +726,20 @@
+     };
+   }
+ 
+-  return { environment: env, syncPages, auditLocalPages, inspectPages, refresh, snapshot, registerPublishedUrls, notifyIndexNow, googleConfig: google.config };
++  // Lecture seule : ne découvre pas de nouvelles pages et ne déclenche aucun appel Google.
++  async function cachedSummary() {
++    const [stored, performance] = await Promise.all([
++      store.listPages(), store.getMeta('googlePerformance')
++    ]);
++    const active = stored.filter(page => page.active !== false);
++    const checks = active.map(page => page.lastGoogleCheckAt)
++      .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)));
++    const lastInspectionAt = checks.reduce((last, value) =>
++      !last || Date.parse(value) > Date.parse(last) ? value : last, null);
++    return { environment: env, summary: summaryFromPages(active), lastInspectionAt, performance };
++  }
++
++  return { environment: env, syncPages, auditLocalPages, inspectPages, refresh, snapshot, cachedSummary, registerPublishedUrls, notifyIndexNow, googleConfig: google.config };
+ }
+ 
+ module.exports = {
