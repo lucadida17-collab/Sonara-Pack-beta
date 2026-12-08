@@ -1,0 +1,139 @@
+diff --git a/index.html b/index.html
+--- a/index.html
++++ b/index.html
+@@ -32,7 +32,7 @@
+ 
+     <link
+       rel="stylesheet"
+-      href="/app/css/auth/index.css?v=login-centered-mobile-20261106"
++      href="/app/css/auth/index.css?v=entry-brand-copy-v1"
+     />
+     <link
+       rel="stylesheet"
+@@ -166,7 +166,6 @@
+   <body class="Load">
+     <section
+       class="sonara-language-choice"
+-      data-nosnippet
+       id="sonaraLanguageChoice"
+       aria-labelledby="sonaraLanguageChoiceTitle"
+       data-i18n-ignore="true"
+@@ -176,9 +175,14 @@
+         <div class="sonara-language-choice-mark" aria-hidden="true">
+           <span></span><span></span><span></span>
+         </div>
+-        <p class="sonara-language-choice-brand">SONARA PACK</p>
+-        <h1 id="sonaraLanguageChoiceTitle">Choose your language</h1>
+-        <div class="sonara-language-choice-grid" id="sonaraLanguageChoiceGrid">
++        <h1 class="sonara-language-choice-brand" translate="no">Sonara Pack</h1>
++        <p class="sonara-language-choice-intro" lang="fr">
++          Une plateforme de musique sous licence pour vos vidéos, films, jeux
++          et autres projets créatifs. Écoutez des extraits et découvrez les packs
++          publiés par les artistes.
++        </p>
++        <h2 class="sonara-language-choice-title" id="sonaraLanguageChoiceTitle" lang="en" data-nosnippet>Choose your language</h2>
++        <div class="sonara-language-choice-grid" id="sonaraLanguageChoiceGrid" data-nosnippet>
+           <button type="button" data-language="fr">
+             <strong>Français</strong><span>FR</span>
+           </button>
+@@ -228,6 +232,10 @@
+             <strong>中文</strong><span>ZH</span>
+           </button>
+         </div>
++        <nav class="sonara-language-choice-public" aria-label="Découvrir Sonara Pack">
++          <a href="/discover" lang="fr">Découvrir Sonara Pack</a>
++          <a href="/discover-en" lang="en">About Sonara Pack in English</a>
++        </nav>
+       </div>
+     </section>
+ 
+diff --git a/app/css/auth/index.css b/app/css/auth/index.css
+--- a/app/css/auth/index.css
++++ b/app/css/auth/index.css
+@@ -9,7 +9,7 @@
+   inset: 0;
+   z-index: 2147483647;
+   display: grid;
+-  place-items: center;
++  place-items: safe center;
+   overflow: auto;
+   padding: max(28px, env(safe-area-inset-top)) 20px
+     max(28px, env(safe-area-inset-bottom));
+@@ -120,20 +120,52 @@
+ }
+ 
+ .sonara-language-choice-brand {
+-  margin: 0 0 10px;
++  margin: 0;
+   text-align: center;
+   color: #63efff;
+-  font-size: 0.75rem;
++  font-size: clamp(1.9rem, 5vw, 3rem);
+   font-weight: 900;
+-  letter-spacing: 0.3em;
+-}
+-
+-.sonara-language-choice h1 {
+-  margin: 0 0 30px;
++  line-height: 1.05;
++  letter-spacing: -0.035em;
++}
++
++.sonara-language-choice-intro {
++  max-width: 57ch;
++  margin: 11px auto 18px;
+   text-align: center;
+-  font-size: clamp(1.8rem, 5vw, 3.25rem);
+-  line-height: 1.02;
+-  letter-spacing: -0.045em;
++  color: #d3e2f5;
++  font-size: 0.94rem;
++  line-height: 1.55;
++}
++
++.sonara-language-choice-title {
++  margin: 0 0 17px;
++  text-align: center;
++  font-size: clamp(1.15rem, 3vw, 1.6rem);
++  line-height: 1.2;
++  letter-spacing: -0.02em;
++}
++
++.sonara-language-choice-public {
++  display: flex;
++  flex-wrap: wrap;
++  justify-content: center;
++  gap: 2px 18px;
++  margin-top: 12px;
++}
++
++.sonara-language-choice-public a {
++  display: inline-flex;
++  align-items: center;
++  min-height: 44px;
++  color: #c4eeff;
++  font-size: 0.875rem;
++  text-underline-offset: 0.18em;
++}
++
++.sonara-language-choice-public a:focus-visible {
++  outline: 2px solid #63efff;
++  outline-offset: 4px;
+ }
+ 
+ .sonara-language-choice-grid {
+@@ -211,9 +243,11 @@
+     padding: 15px;
+     border-radius: 20px;
+   }
+-  .sonara-language-choice h1 {
+-    margin-bottom: 24px;
+-    font-size: clamp(1.65rem, 8vw, 2.35rem);
++  .sonara-language-choice-intro {
++    margin-block: 9px 13px;
++  }
++  .sonara-language-choice-title {
++    margin-bottom: 13px;
+   }
+   .sonara-language-choice-grid {
+     gap: 8px;

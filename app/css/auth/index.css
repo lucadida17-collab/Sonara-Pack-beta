@@ -9,7 +9,7 @@
   inset: 0;
   z-index: 2147483647;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   overflow: auto;
   padding: max(28px, env(safe-area-inset-top)) 20px
     max(28px, env(safe-area-inset-bottom));
@@ -120,20 +120,52 @@ html[data-sonara-language-chosen="true"] .sonara-language-choice,
 }
 
 .sonara-language-choice-brand {
-  margin: 0 0 10px;
+  margin: 0;
   text-align: center;
   color: #63efff;
-  font-size: 0.75rem;
+  font-size: clamp(1.9rem, 5vw, 3rem);
   font-weight: 900;
-  letter-spacing: 0.3em;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
 }
 
-.sonara-language-choice h1 {
-  margin: 0 0 30px;
+.sonara-language-choice-intro {
+  max-width: 57ch;
+  margin: 11px auto 18px;
   text-align: center;
-  font-size: clamp(1.8rem, 5vw, 3.25rem);
-  line-height: 1.02;
-  letter-spacing: -0.045em;
+  color: #d3e2f5;
+  font-size: 0.94rem;
+  line-height: 1.55;
+}
+
+.sonara-language-choice-title {
+  margin: 0 0 17px;
+  text-align: center;
+  font-size: clamp(1.15rem, 3vw, 1.6rem);
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.sonara-language-choice-public {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 18px;
+  margin-top: 12px;
+}
+
+.sonara-language-choice-public a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #c4eeff;
+  font-size: 0.875rem;
+  text-underline-offset: 0.18em;
+}
+
+.sonara-language-choice-public a:focus-visible {
+  outline: 2px solid #63efff;
+  outline-offset: 4px;
 }
 
 .sonara-language-choice-grid {
@@ -211,9 +243,11 @@ html[data-sonara-language-chosen="true"] .sonara-language-choice,
     padding: 15px;
     border-radius: 20px;
   }
-  .sonara-language-choice h1 {
-    margin-bottom: 24px;
-    font-size: clamp(1.65rem, 8vw, 2.35rem);
+  .sonara-language-choice-intro {
+    margin-block: 9px 13px;
+  }
+  .sonara-language-choice-title {
+    margin-bottom: 13px;
   }
   .sonara-language-choice-grid {
     gap: 8px;

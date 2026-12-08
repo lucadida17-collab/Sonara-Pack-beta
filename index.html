@@ -32,7 +32,7 @@
 
     <link
       rel="stylesheet"
-      href="/app/css/auth/index.css?v=login-centered-mobile-20261106"
+      href="/app/css/auth/index.css?v=entry-brand-copy-v1"
     />
     <link
       rel="stylesheet"
@@ -166,7 +166,6 @@
   <body class="Load">
     <section
       class="sonara-language-choice"
-      data-nosnippet
       id="sonaraLanguageChoice"
       aria-labelledby="sonaraLanguageChoiceTitle"
       data-i18n-ignore="true"
@@ -176,9 +175,14 @@
         <div class="sonara-language-choice-mark" aria-hidden="true">
           <span></span><span></span><span></span>
         </div>
-        <p class="sonara-language-choice-brand">SONARA PACK</p>
-        <h1 id="sonaraLanguageChoiceTitle">Choose your language</h1>
-        <div class="sonara-language-choice-grid" id="sonaraLanguageChoiceGrid">
+        <h1 class="sonara-language-choice-brand" translate="no">Sonara Pack</h1>
+        <p class="sonara-language-choice-intro" lang="fr">
+          Une plateforme de musique sous licence pour vos vidéos, films, jeux
+          et autres projets créatifs. Écoutez des extraits et découvrez les packs
+          publiés par les artistes.
+        </p>
+        <h2 class="sonara-language-choice-title" id="sonaraLanguageChoiceTitle" lang="en" data-nosnippet>Choose your language</h2>
+        <div class="sonara-language-choice-grid" id="sonaraLanguageChoiceGrid" data-nosnippet>
           <button type="button" data-language="fr">
             <strong>Français</strong><span>FR</span>
           </button>
@@ -228,6 +232,10 @@
             <strong>中文</strong><span>ZH</span>
           </button>
         </div>
+        <nav class="sonara-language-choice-public" aria-label="Découvrir Sonara Pack">
+          <a href="/discover" lang="fr">Découvrir Sonara Pack</a>
+          <a href="/discover-en" lang="en">About Sonara Pack in English</a>
+        </nav>
       </div>
     </section>
 
