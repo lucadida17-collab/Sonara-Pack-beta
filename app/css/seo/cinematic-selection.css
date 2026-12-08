@@ -1,0 +1,18 @@
+/* Adaptation de mise en page pour la sélection ; composants Sonara inchangés. */
+.selection-grid{margin-bottom:26px}
+.selection-card{padding:0;display:grid;grid-template-rows:auto 1fr}
+.selection-card>.public-catalog-cover-frame{width:100%;border-radius:23px 23px 0 0;box-shadow:none}
+.selection-card>.sonara-stats-hero-panel{inset:0 0 auto;aspect-ratio:1;border-radius:23px 23px 0 0}
+.selection-info{padding:clamp(20px,3vw,32px);display:flex;flex-direction:column;align-items:flex-start}
+.selection-info .pillar-kicker{color:#76c9ff;font-size:12px;margin:0 0 7px}
+.selection-info h2{margin-bottom:4px}
+.selection-info .pillar-cta-row{margin-top:20px}
+.selection-toggle{color:inherit;font:inherit;font-weight:650;cursor:pointer}
+.selection-card .sonara-stats-cover-panel p,.selection-card .sonara-stats-hero-panel p{max-width:37ch;font-size:clamp(.875rem,2.4vw,1rem)}
+.selection-card .sonara-stats-cover-panel strong,.selection-card .sonara-stats-hero-panel strong{margin-bottom:8px}
+.selection-card a:focus-visible,.selection-card button:focus-visible{outline:2px solid #80e8ff;outline-offset:3px}
+.selection-hint{margin:0 0 10px;color:#aab5c6;font-size:.875rem}
+@media(min-width:900px){.selection-hint,.selection-card .sonara-swipe-indicator{display:none}}
+.selection-card:not(.is-ready) .sonara-swipe-indicator,.selection-card:not(.is-ready) .selection-toggle{display:none}
+
+#selection { scroll-margin-top: 90px; }

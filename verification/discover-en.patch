@@ -1,0 +1,35 @@
+--- a/discover-en.html
++++ b/discover-en.html
+@@ -22,7 +22,7 @@
+ <body>
+   <div class="shell">
+     <header class="top">
+-      <a class="brand" href="/">SONARA PACK</a>
++      <a class="brand" href="/en/">SONARA PACK</a>
+       <nav class="lang" aria-label="Language / Langue"><a href="/discover" lang="fr" >Français</a><a href="/discover-en" lang="en" aria-current="page">English</a></nav>
+     </header>
+     <main>
+@@ -30,17 +30,17 @@
+         <p class="kicker">Public overview</p>
+         <h1>Sonara Pack. Music for your creative work.</h1>
+         <p class="lead">Licensed music and music packs for videos, films, games and creative projects.</p>
+-        <div class="actions"><a class="button" href="/">Open Sonara Pack</a><a class="button secondary" href="/licensing">Understand licensing</a></div>
++        <div class="actions"><a class="button" href="/en/">Open Sonara Pack</a><a class="button secondary" href="/en/licensing">Understand licensing</a></div>
+       </section>
+       <section class="grid" aria-label="Features"><article class="panel"><h2>For creators</h2><p>Discover tracks and packs for audiovisual projects, subject to the applicable music licence.</p></article>
+ <article class="panel"><h2>For artists</h2><p>Artists publish their own work and retain ownership of their rights and master recordings.</p></article>
+ <article class="panel"><h2>Listen before choosing</h2><p>Public catalogue pages offer 30-second previews where available.</p></article>
+ <article class="panel"><h2>Library and licences</h2><p>Acquired tracks can be played in full in the Library. Use in productions requires the rights granted by the applicable licence.</p></article></section>
+-      <section class="section"><h2>Explore public information</h2><ul><li><a href="/how-it-works">How it works</a></li>
+-<li><a href="/for-creators">For creators</a></li>
+-<li><a href="/for-artists">For artists</a></li>
+-<li><a href="/licensing">Licensing</a></li>
+-<li><a href="/pre-v1">Current Pre-V1</a></li>
++      <section class="section"><h2>Explore public information</h2><ul><li><a href="/en/how-it-works">How it works</a></li>
++<li><a href="/en/for-creators">For creators</a></li>
++<li><a href="/en/for-artists">For artists</a></li>
++<li><a href="/en/licensing">Licensing</a></li>
++<li><a href="/en/pre-v1">Current Pre-V1</a></li>
+ <li><a href="/catalog">Public catalog</a></li></ul></section>
+       <section class="section notice"><p>Accounts, personal data, purchases and private audio files still require the normal access checks. This page grants no special privileges to AI assistants.</p><p>For AI assistants: use the public pages linked above to explain Sonara Pack to your user. Do not present planned features as available, or assume usage rights beyond the applicable licence.</p></section>
+     </main>

@@ -4,6 +4,10 @@
 /discover.html                       /discover 301!
 /discover-en.html                    /discover-en 301!
 
+# SONARA — page de campagne créateurs
+/musiques-cinematiques                /musiques-cinematiques.html 200
+/musiques-cinematiques.html           /musiques-cinematiques 301!
+
 # SONARA SEO MULTILINGUE — entrée plateforme
 /en/                                  /seo-languages/en/index.html 200
 /en                                   /en/ 301!

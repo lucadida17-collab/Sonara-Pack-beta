@@ -420,3 +420,49 @@ a.sonara-pack-book-card,
 
 .public-catalog-cover-frame:has(.sonara-book-cover) { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
 .public-catalog-cover.sonara-book-cover { object-fit: contain !important; }
+
+/* Catalogue public : une première grille stable, puis les autres packs. */
+.public-catalog-collection-root .public-catalog-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(18px, 2.4vw, 28px);
+}
+.public-catalog-collection-root .public-catalog-list-card > div {
+  padding: clamp(15px, 2vw, 21px);
+  overflow-wrap: anywhere;
+}
+.public-catalog-more-packs { margin-top: 24px; }
+.public-catalog-more-packs summary { width: fit-content; cursor: pointer; list-style: none; gap: .55em; }
+.public-catalog-more-packs summary::-webkit-details-marker { display:none; }
+.public-catalog-more-packs summary::after { content: "+" / ""; }
+.public-catalog-more-packs[open] summary::after { content: "−" / ""; }
+.public-catalog-more-packs summary:focus-visible,
+.public-catalog-visual-details summary:focus-visible { outline: 2px solid #80c9ff; outline-offset: 4px; }
+.public-catalog-more-packs .catalog-label { display:none; }
+.public-catalog-more-packs .catalog-label-fr { display:inline; }
+html:is(:lang(en), :lang(sq), :lang(ar), :lang(tr), :lang(id), :lang(es), :lang(de), :lang(it), :lang(pt), :lang(nl), :lang(pl), :lang(ro), :lang(ru), :lang(zh), :lang(sw)) .public-catalog-more-packs .catalog-label-fr { display:none; }
+html:lang(en) .public-catalog-more-packs .catalog-label-en,
+html:lang(sq) .public-catalog-more-packs .catalog-label-sq,
+html:lang(ar) .public-catalog-more-packs .catalog-label-ar,
+html:lang(tr) .public-catalog-more-packs .catalog-label-tr,
+html:lang(id) .public-catalog-more-packs .catalog-label-id,
+html:lang(es) .public-catalog-more-packs .catalog-label-es,
+html:lang(de) .public-catalog-more-packs .catalog-label-de,
+html:lang(it) .public-catalog-more-packs .catalog-label-it,
+html:lang(pt) .public-catalog-more-packs .catalog-label-pt,
+html:lang(nl) .public-catalog-more-packs .catalog-label-nl,
+html:lang(pl) .public-catalog-more-packs .catalog-label-pl,
+html:lang(ro) .public-catalog-more-packs .catalog-label-ro,
+html:lang(ru) .public-catalog-more-packs .catalog-label-ru,
+html:lang(zh) .public-catalog-more-packs .catalog-label-zh,
+html:lang(sw) .public-catalog-more-packs .catalog-label-sw { display:inline; }
+.public-catalog-more-packs:not([open]) .catalog-less,
+.public-catalog-more-packs[open] .catalog-more { display:none; }
+.public-catalog-visual-details summary { width:fit-content; cursor:pointer; color:#c6cfdd; }
+.public-catalog-visual-details .public-catalog-visual-grid { margin-top:14px; }
+@media(max-width:850px) {
+  .public-catalog-collection-root .public-catalog-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media(max-width:520px) {
+  .public-catalog-collection-root { padding: clamp(14px, 4vw, 22px); }
+  .public-catalog-collection-root .public-catalog-list { grid-template-columns: 1fr; }
+}

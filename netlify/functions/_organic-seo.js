@@ -201,7 +201,7 @@ function sharedHead({
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/app/css/catalog/public-catalog.css?v=public-cover-only-v1">
+  <link rel="stylesheet" href="/app/css/catalog/public-catalog.css?v=public-catalog-layout-v1">
   <link rel="stylesheet" href="/app/css/seo/pillars.css?v=pillars-v1">
   <link rel="stylesheet" href="/app/css/core/i18n.css">
   <script type="application/ld+json">${jsonForHtml(structuredData)}</script>`;
@@ -432,7 +432,8 @@ function renderCollectionPage(
     },
   };
   const isCatalogRoot =
-    String(canonical).replace(/\/+$/, "") === `${origin}/catalog`;
+    /^(?:https?:\/\/[^/]+)?\/catalog\/?$/i.test(String(canonical));
+  const firstPackCount = 6;
   const promoRows = isCatalogRoot
     ? rows
         .filter((pack) => pack?.promoImageUrl && pack?.canonicalUrl)
@@ -446,16 +447,16 @@ function renderCollectionPage(
     : "";
   const promoGallery = promoRows.length
     ? `<section class="public-catalog-visual-showcase" aria-labelledby="sonaraVisualShowcaseTitle">
-        <h2 id="sonaraVisualShowcaseTitle">Visuels publics Sonara Pack</h2>
+        <details class="public-catalog-visual-details"><summary id="sonaraVisualShowcaseTitle">Visuels publics Sonara Pack</summary>
         <div class="public-catalog-visual-grid">${promoRows
           .map((pack) => {
             const alt = `${pack.title || "Sonara Pack"} by ${pack.artist || "Sonara artist"} – Sonara Pack promotional visual`;
             return `<a class="public-catalog-visual-item" href="${escapeHtml(pack.canonicalUrl)}"><img src="${escapeHtml(pack.promoImageUrl)}" alt="${escapeHtml(alt)}" loading="lazy"><span data-user-content>${escapeHtml(pack.title || "Sonara Pack")}</span></a>`;
           })
           .join("")}</div>
-      </section>`
+      </details></section>`
     : "";
-  const cards = rows
+  const renderCards = (items) => items
     .map(
       (pack) => `<article class="public-catalog-list-card">
     <a href="${escapeHtml(pack.canonicalUrl)}"><img src="${escapeHtml(pack.coverUrl || "")}" alt="${escapeHtml(pack.seo?.imageAlt || pack.title)}" width="600" height="600" loading="lazy" data-user-content></a>
@@ -463,13 +464,22 @@ function renderCollectionPage(
   </article>`,
     )
     .join("");
-  const markup = `<article class="public-catalog-collection">
+  const firstCards = renderCards(isCatalogRoot ? rows.slice(0, firstPackCount) : rows);
+  const remaining = isCatalogRoot ? rows.slice(firstPackCount) : [];
+  const morePacks = remaining.length
+    ? `<details class="public-catalog-more-packs">
+        <summary class="public-catalog-action" translate="no" data-user-content><span class="catalog-label catalog-label-fr" lang="fr"><span class="catalog-more">Voir plus</span><span class="catalog-less">Voir moins</span></span><span class="catalog-label catalog-label-en" lang="en"><span class="catalog-more">Show more</span><span class="catalog-less">Show less</span></span><span class="catalog-label catalog-label-sq" lang="sq"><span class="catalog-more">Shfaq më shumë</span><span class="catalog-less">Shfaq më pak</span></span><span class="catalog-label catalog-label-ar" lang="ar"><span class="catalog-more">عرض المزيد</span><span class="catalog-less">عرض أقل</span></span><span class="catalog-label catalog-label-tr" lang="tr"><span class="catalog-more">Daha fazla göster</span><span class="catalog-less">Daha az göster</span></span><span class="catalog-label catalog-label-id" lang="id"><span class="catalog-more">Tampilkan lebih banyak</span><span class="catalog-less">Tampilkan lebih sedikit</span></span><span class="catalog-label catalog-label-es" lang="es"><span class="catalog-more">Ver más</span><span class="catalog-less">Ver menos</span></span><span class="catalog-label catalog-label-de" lang="de"><span class="catalog-more">Mehr anzeigen</span><span class="catalog-less">Weniger anzeigen</span></span><span class="catalog-label catalog-label-it" lang="it"><span class="catalog-more">Mostra di più</span><span class="catalog-less">Mostra di meno</span></span><span class="catalog-label catalog-label-pt" lang="pt"><span class="catalog-more">Ver mais</span><span class="catalog-less">Ver menos</span></span><span class="catalog-label catalog-label-nl" lang="nl"><span class="catalog-more">Meer weergeven</span><span class="catalog-less">Minder weergeven</span></span><span class="catalog-label catalog-label-pl" lang="pl"><span class="catalog-more">Pokaż więcej</span><span class="catalog-less">Pokaż mniej</span></span><span class="catalog-label catalog-label-ro" lang="ro"><span class="catalog-more">Arată mai mult</span><span class="catalog-less">Arată mai puțin</span></span><span class="catalog-label catalog-label-ru" lang="ru"><span class="catalog-more">Показать ещё</span><span class="catalog-less">Показать меньше</span></span><span class="catalog-label catalog-label-zh" lang="zh"><span class="catalog-more">查看更多</span><span class="catalog-less">收起</span></span><span class="catalog-label catalog-label-sw" lang="sw"><span class="catalog-more">Onyesha zaidi</span><span class="catalog-less">Onyesha machache</span></span></summary>
+        <div class="public-catalog-list">${renderCards(remaining)}</div>
+      </details>`
+    : "";
+  const markup = `<article class="public-catalog-collection${isCatalogRoot ? " public-catalog-collection-root" : ""}">
     <p class="public-catalog-eyebrow">Catalogue public Sonara</p>
     <h1 class="public-catalog-title" data-user-content>${escapeHtml(collection.label)}</h1>
     <p class="public-catalog-collection-description" data-user-content>${escapeHtml(description)}</p>
     <p class="public-catalog-collection-count">${escapeHtml(countLabel(rows.length))}</p>
     ${searchIntentIntro}
-    <div class="public-catalog-list">${cards}</div>
+    <div class="public-catalog-list" id="packs">${firstCards}</div>
+    ${morePacks}
     ${promoGallery}
     <div class="public-catalog-actions"><a class="public-catalog-action" href="/home.html">Retour au catalogue</a></div>
   </article>`;

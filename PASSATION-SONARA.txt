@@ -1,12 +1,59 @@
-SONARA PACK — PASSATION DU 7 DÉCEMBRE 2026
-Source locale : Sonara-Pack-V1-traductions-Create-missions-complet.zip
-Cette archive conserve les chemins et le contenu du code disponible dans cette copie. Ce n'est pas une nouvelle version ni une sauvegarde intégrale du PC. Aucun déploiement, aucun changement de code, aucun changement de logo effectué.
-Données locales exclues : data/ (comptes, licences, finances, statistiques détaillées, modération, sessions, etc.). Les fichiers .env, clés, dépendances NPM et ressources exclues de la copie d'origine ne sont pas fournis. Conserver ces éléments séparément et ne pas les partager.
+SONARA PACK | Dossier de travail SEO | Pré-V1 MAIN | 8 décembre 2026
 
-LIMITE IMPORTANTE : la copie de travail disponible ne contient pas seo-languages/ ni le dossier racine assets/ (notamment les images de marque). Sur GitHub, l'arborescence MAIN consultée au moment de la passation contient 90 pages SEO sous seo-languages/ (15 langues × 6 pages). Leur contenu n'a pas été transféré dans les ZIP : le téléchargement binaire du dépôt n'était pas accessible dans cet environnement.
-Dossier SEO MAIN : https://github.com/lucadida17-collab/Sonara-Pack-beta/tree/cd677ea65977d7fa38eae8e9741689a91d2e56c8/seo-languages
-Dépôt MAIN figé à la révision consultée : https://github.com/lucadida17-collab/Sonara-Pack-beta/tree/cd677ea65977d7fa38eae8e9741689a91d2e56c8
-Archive de cette révision sur GitHub : https://github.com/lucadida17-collab/Sonara-Pack-beta/archive/cd677ea65977d7fa38eae8e9741689a91d2e56c8.zip
-Pour compléter depuis un clone Git local, après git fetch origin main, extraire le dossier SEO depuis la révision ci-dessus avec :
-  git archive --format=zip --output=Sonara-Pack-MAIN-pages-SEO.zip cd677ea65977d7fa38eae8e9741689a91d2e56c8 seo-languages
-Ne pas écraser la V1 LOCAL avec le code de MAIN. Vérifier les fichiers manquants et les différences avant fusion.
+À INTÉGRER AU DÉPÔT EN COURS (MAIN / Pré-V1), APRES REVUE
+Dans ce ZIP : la page approuvée est musiques-cinematiques.html, au même
+niveau que discover.html et for-creators.html. Son URL publique après
+déploiement est https://sonarapack.com/musiques-cinematiques.
+
+1. Extraire cette archive en dehors du dépôt Sonara Pack en cours.
+2. Depuis la racine du dépôt MAIN, vérifier puis appliquer le patch :
+   git apply --check "CHEMIN/verification/campagne-et-catalogue.patch"
+   git apply "CHEMIN/verification/campagne-et-catalogue.patch"
+   Remplacez CHEMIN par le dossier extrait. Si le contrôle échoue, ne
+   forcez pas : comparez les fichiers avec vos dernières modifications.
+   Le patch contient les neuf fichiers de cette mise à jour, pas le dossier
+   complet. Évitez de coller tout le ZIP par-dessus le dépôt.
+3. Vérifier la page et /catalog sur la prévisualisation Netlify. Sur téléphone,
+   glisser la pochette ; au clavier, utiliser « Exemple de montage ».
+   Tester « Voir plus » lorsque le catalogue contient plus de six packs.
+4. Déployer selon votre procédure. Après ouverture de l’URL publique,
+   placer ce lien dans la description de la vidéo YouTube :
+   https://sonarapack.com/musiques-cinematiques?utm_source=youtube&utm_medium=organic_social&utm_campaign=musiques_cinematiques
+   L’attribution existante est reprise sur MAIN ; aucune nouvelle collecte
+   ni modification de Founder. Le lien marqué ne garantit pas une
+   attribution de toutes les inscriptions.
+
+CATALOGUE PUBLIC
+Six packs dans la première grille et un « Voir plus » accessible au clavier.
+Les autres liens et données structurées sont dans le HTML d’origine du
+catalogue, même repliés. L’ordre existant est conservé. La grille respire
+davantage et les visuels promotionnels sont repliés à part. Les pages
+de catégorie et d’artiste gardent leur fonctionnement. Le nouveau
+bouton du catalogue suit la langue active (les 16 langues existantes).
+La page de campagne est en français ; aucun faux hreflang ajouté.
+
+FICHIERS DU PATCH
+  _redirects
+  app/css/catalog/public-catalog.css
+  app/css/seo/cinematic-selection.css
+  app/js/seo/cinematic-selection.js
+  discover.html
+  for-creators.html
+  musiques-cinematiques.html
+  netlify/functions/_organic-seo.js
+  sitemap-static.xml
+
+VÉRIFICATIONS DE CE DOSSIER
+  python verification/verifier-seo.py
+  node verification/verifier-campagne.cjs
+Contrôles des 96 pages multilingues existantes, du rendu HTML de /catalog,
+des URL, du sitemap et du geste Flow simulé. Pas de test de déploiement
+ni de confirmation d’indexation. Aucun push, aucune modification de la
+V1, de Founder, des accès, ni des paiements.
+
+BASE ET CONTINUITÉ
+Le dossier de travail du 7 décembre a été mis à jour sur place. Les sources
+touchées ont été relues depuis MAIN (lucadida17-collab/Sonara-Pack-beta).
+Le récapitulatif et le patch discover-en de la première intervention restent
+dans verification/ ; ils sont indépendants du patch de cette campagne.
+Le dossier sert à la passation SEO, pas à restaurer le dépôt complet.
