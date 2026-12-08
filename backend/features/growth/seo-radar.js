@@ -726,7 +726,20 @@ ${staticSitemapXml}`;
     };
   }
 
-  return { environment: env, syncPages, auditLocalPages, inspectPages, refresh, snapshot, registerPublishedUrls, notifyIndexNow, googleConfig: google.config };
+  // Lecture seule : ne découvre pas de nouvelles pages et ne déclenche aucun appel Google.
+  async function cachedSummary() {
+    const [stored, performance] = await Promise.all([
+      store.listPages(), store.getMeta('googlePerformance')
+    ]);
+    const active = stored.filter(page => page.active !== false);
+    const checks = active.map(page => page.lastGoogleCheckAt)
+      .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)));
+    const lastInspectionAt = checks.reduce((last, value) =>
+      !last || Date.parse(value) > Date.parse(last) ? value : last, null);
+    return { environment: env, summary: summaryFromPages(active), lastInspectionAt, performance };
+  }
+
+  return { environment: env, syncPages, auditLocalPages, inspectPages, refresh, snapshot, cachedSummary, registerPublishedUrls, notifyIndexNow, googleConfig: google.config };
 }
 
 module.exports = {

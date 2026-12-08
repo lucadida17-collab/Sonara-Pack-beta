@@ -36,7 +36,9 @@ const {
 const {
   registerFounderFinance,
 } = require("./backend/features/finance/founder-finance");
+const { registerFounderReader } = require("./backend/features/growth/founder-reader");
 const {
+  buildPlatformGrowth,
   registerPlatformGrowth,
   applyPlatformReturnActivity,
   dayKey: platformGrowthDayKey,
@@ -7833,6 +7835,17 @@ registerPlatformGrowth({
   getPacks: async () => packsCollection.find({}).toArray(),
   recordActivity: recordMongoPlatformActivity,
   financeApi: founderFinance,
+});
+
+registerFounderReader({
+  app,
+  environment: "main",
+  loadStats: () => buildPlatformGrowth({
+    environment: "main",
+    getAccounts: getRemoteFounderAccounts,
+    getPacks: () => packsCollection.find({}).toArray(),
+  }),
+  loadSeo: () => app.locals.seoRadar?.cachedSummary(),
 });
 
 app.get("/api/founder/health", requireFounderKey, async (_req, res) => {
