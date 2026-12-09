@@ -1,4 +1,27 @@
-DERNIER CORRECTIF | Accueil et reconnaissance de la marque | 8 décembre 2026
+DERNIER CORRECTIF | Accueil en 16 langues | 8 décembre 2026
+
+Depuis le dépôt MAIN déjà à jour avec le correctif Accueil-Marque :
+  git apply --check "CHEMIN/verification/accueil-16-langues.patch"
+  git apply "CHEMIN/verification/accueil-16-langues.patch"
+
+Ce correctif ne change que index.html. CHEMIN est le dossier extrait.
+Ne recopiez pas le ZIP en bloc et ne réappliquez pas les anciens correctifs
+s’ils sont déjà en ligne. L’introduction et le titre du choix de langue
+s’affichent selon les préférences du navigateur, avec le français en
+secours. L’arabe se lit de droite à gauche. Les deux liens publics
+gardent leurs destinations et leurs libellés FR/EN explicites.
+Le code de connexion et de choix de langue, les balises SEO,
+les canoniques, les hreflang, le style et le sitemap restent inchangés.
+
+Vérifié en simulation JavaScript pour les 16 langues et les cas de repli,
+puis avec le contrôle des 96 pages SEO. Aucun push ni déploiement.
+Après publication, vérifier en navigation privée avec un navigateur
+configuré en anglais et en arabe. Ne pas redemander l’indexation.
+
+HISTORIQUE | Correctif Accueil-Marque déjà publié
+-------------------------------------------------------------------------
+
+CORRECTIF PRÉCÉDENT | Accueil et reconnaissance de la marque | 8 décembre 2026
 
 Seuls deux fichiers du site sont modifiés dans ce correctif :
   index.html

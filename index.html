@@ -239,6 +239,49 @@
       </div>
     </section>
 
+    <script>
+      // Localise the chooser before a choice is saved. The French document and
+      // its SEO metadata remain the static fallback; this only updates the UI.
+      (() => {
+        const intro = document.querySelector(".sonara-language-choice-intro");
+        const title = document.getElementById("sonaraLanguageChoiceTitle");
+        if (!intro || !title) return;
+        const copy = {
+          fr: ["Choisissez votre langue", null, "Découvrir Sonara Pack"],
+          en: ["Choose your language", "A licensed music platform for your videos, films, games and other creative projects. Listen to previews and discover packs published by artists.", "Discover Sonara Pack"],
+          es: ["Elige tu idioma", "Una plataforma de música con licencia para tus vídeos, películas, videojuegos y otros proyectos creativos. Escucha fragmentos y descubre los packs publicados por los artistas.", "Descubre Sonara Pack"],
+          de: ["Wähle deine Sprache", "Eine Plattform für lizenzierte Musik für deine Videos, Filme, Spiele und andere kreative Projekte. Hör in die Musik rein und entdecke die von Künstlern veröffentlichten Packs.", "Sonara Pack entdecken"],
+          it: ["Scegli la tua lingua", "Una piattaforma di musica con licenza per i tuoi video, film, videogiochi e altri progetti creativi. Ascolta le anteprime e scopri i pacchetti pubblicati dagli artisti.", "Scopri Sonara Pack"],
+          pt: ["Escolhe o teu idioma", "Uma plataforma de música licenciada para vídeos, filmes, jogos e outros projetos criativos. Ouve excertos e descobre os pacotes publicados pelos artistas.", "Descobre a Sonara Pack"],
+          nl: ["Kies je taal", "Een platform voor gelicentieerde muziek voor je video's, films, games en andere creatieve projecten. Beluister fragmenten en ontdek de pakketten die artiesten hebben uitgebracht.", "Ontdek Sonara Pack"],
+          pl: ["Wybierz język", "Platforma z licencjonowaną muzyką do Twoich filmów, materiałów wideo, gier i innych projektów kreatywnych. Posłuchaj fragmentów i odkryj pakiety opublikowane przez artystów.", "Odkryj Sonara Pack"],
+          ro: ["Alege limba", "O platformă de muzică licențiată pentru videoclipurile, filmele, jocurile și alte proiecte creative ale tale. Ascultă fragmente și descoperă pachetele publicate de artiști.", "Descoperă Sonara Pack"],
+          ru: ["Выберите язык", "Платформа с лицензированной музыкой для ваших видео, фильмов, игр и других творческих проектов. Слушайте отрывки и открывайте для себя музыкальные наборы, опубликованные артистами.", "Откройте для себя Sonara Pack"],
+          tr: ["Dilini seç", "Videoların, filmlerin, oyunların ve diğer yaratıcı projelerin için lisanslı müzik platformu. Önizlemeleri dinle ve sanatçıların yayımladığı paketleri keşfet.", "Sonara Pack'i keşfet"],
+          sq: ["Zgjidh gjuhën", "Një platformë me muzikë të licencuar për videot, filmat, lojërat dhe projektet e tua të tjera krijuese. Dëgjo pjesë të muzikës dhe zbulo paketat e publikuara nga artistët.", "Zbulo Sonara Pack"],
+          id: ["Pilih bahasa Anda", "Platform musik berlisensi untuk video, film, gim, dan proyek kreatif Anda lainnya. Dengarkan cuplikan dan temukan paket musik yang dirilis oleh para artis.", "Jelajahi Sonara Pack"],
+          sw: ["Chagua lugha yako", "Jukwaa la muziki wenye leseni kwa ajili ya video, filamu, michezo na miradi yako mingine ya ubunifu. Sikiliza vipande vya muziki na gundua vifurushi vilivyochapishwa na wasanii.", "Gundua Sonara Pack"],
+          ar: ["اختر لغتك", "منصة موسيقى مرخّصة لمقاطع الفيديو والأفلام والألعاب ومشاريعك الإبداعية الأخرى. استمع إلى مقتطفات واكتشف الحزم التي نشرها الفنانون.", "اكتشف Sonara Pack"],
+          zh: ["选择你的语言", "为你的视频、电影、游戏和其他创意项目提供授权音乐的平台。试听音乐片段，探索由音乐人发布的音乐包。", "探索 Sonara Pack"],
+        };
+        const candidates = [...(navigator.languages || []), navigator.language];
+        const language = candidates
+          .map((value) => String(value || "").toLowerCase().split(/[-_]/)[0])
+          .find((code) => Object.prototype.hasOwnProperty.call(copy, code)) || "fr";
+        const [heading, description, navigation] = copy[language];
+        const direction = language === "ar" ? "rtl" : "ltr";
+        title.textContent = heading;
+        title.lang = intro.lang = language;
+        title.dir = intro.dir = direction;
+        if (description) intro.textContent = description;
+        const nav = document.querySelector(".sonara-language-choice-public");
+        if (nav) {
+          nav.lang = language;
+          nav.setAttribute("aria-label", navigation);
+        }
+      })();
+    </script>
+
     <main
       class="sonara-entry-loader sonara-loading-surface"
       data-nosnippet
