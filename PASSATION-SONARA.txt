@@ -1,4 +1,30 @@
-DERNIER CORRECTIF | Accueil en 16 langues | 8 décembre 2026
+DERNIER CORRECTIF | Choix de traduction avant l’entrée | 9 décembre 2026
+
+Depuis le dépôt MAIN déjà à jour avec le correctif Accueil-16-langues :
+  git apply --check "CHEMIN/verification/choix-traduction-accueil.patch"
+  git apply "CHEMIN/verification/choix-traduction-accueil.patch"
+
+Modifie seulement index.html et app/css/auth/index.css. CHEMIN est le
+dossier extrait. Ne recopiez pas le ZIP en bloc et ne réappliquez pas les
+anciens correctifs s’ils sont déjà en ligne. Relire le diff avant de pousser.
+
+Le menu « Langue du texte » au-dessus de l’introduction traduit le texte
+et le titre à la volée dans les 16 langues, sans quitter cet écran,
+modifier la langue enregistrée ou démarrer la connexion. La langue du
+navigateur reste le choix initial, le français le secours. Les boutons
+du dessous valident toujours la langue de la plateforme comme avant.
+Balises SEO, liens, sitemap et routes inchangés. Aucun push ni déploiement.
+
+Contrôles : 16 sélections en simulation, retour au français, arabe de
+droite à gauche, aucune navigation ni écriture, 96 pages SEO vérifiées.
+À l’essai sur mobile : ouvrir en navigation privée, passer de français
+à anglais, arabe, puis français ; vérifier qu’on reste à l’accueil.
+Ensuite seulement, appuyer sur un bouton d’entrée.
+
+HISTORIQUE | Correctif Accueil-16-langues déjà présent sur MAIN
+-------------------------------------------------------------------------
+
+CORRECTIF PRÉCÉDENT | Accueil en 16 langues | 8 décembre 2026
 
 Depuis le dépôt MAIN déjà à jour avec le correctif Accueil-Marque :
   git apply --check "CHEMIN/verification/accueil-16-langues.patch"

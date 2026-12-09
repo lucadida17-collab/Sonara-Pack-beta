@@ -129,6 +129,34 @@ html[data-sonara-language-chosen="true"] .sonara-language-choice,
   letter-spacing: -0.035em;
 }
 
+.sonara-language-preview:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 12px auto 0;
+  color: #d3e2f5;
+  font-size: 0.875rem;
+}
+
+.sonara-language-preview select {
+  max-width: 100%;
+  min-height: 44px;
+  padding-inline: 12px;
+  border: 1px solid rgba(99, 239, 255, 0.38);
+  border-radius: 12px;
+  background: #0b1c34;
+  color: #f6fbff;
+  font: inherit;
+  font-size: 1rem;
+}
+
+.sonara-language-preview select:focus-visible {
+  outline: 2px solid #63efff;
+  outline-offset: 3px;
+}
+
 .sonara-language-choice-intro {
   max-width: 57ch;
   margin: 11px auto 18px;

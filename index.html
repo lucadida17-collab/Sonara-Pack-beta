@@ -32,7 +32,7 @@
 
     <link
       rel="stylesheet"
-      href="/app/css/auth/index.css?v=entry-brand-copy-v1"
+      href="/app/css/auth/index.css?v=entry-text-language-v1"
     />
     <link
       rel="stylesheet"
@@ -176,7 +176,11 @@
           <span></span><span></span><span></span>
         </div>
         <h1 class="sonara-language-choice-brand" translate="no">Sonara Pack</h1>
-        <p class="sonara-language-choice-intro" lang="fr">
+        <div class="sonara-language-preview" id="sonaraLanguagePreview" data-nosnippet hidden>
+          <label for="sonaraPreviewLanguage" lang="fr">Langue du texte</label>
+          <select id="sonaraPreviewLanguage" aria-controls="sonaraLanguageIntro sonaraLanguageChoiceTitle"></select>
+        </div>
+        <p class="sonara-language-choice-intro" id="sonaraLanguageIntro" lang="fr">
           Une plateforme de musique sous licence pour vos vidéos, films, jeux
           et autres projets créatifs. Écoutez des extraits et découvrez les packs
           publiés par les artistes.
@@ -245,7 +249,11 @@
       (() => {
         const intro = document.querySelector(".sonara-language-choice-intro");
         const title = document.getElementById("sonaraLanguageChoiceTitle");
-        if (!intro || !title) return;
+        const preview = document.getElementById("sonaraLanguagePreview");
+        const select = document.getElementById("sonaraPreviewLanguage");
+        const label = preview?.querySelector("label");
+        if (!intro || !title || !preview || !select || !label) return;
+        const frenchIntro = intro.textContent.replace(/\s+/g, " ").trim();
         const copy = {
           fr: ["Choisissez votre langue", null, "Découvrir Sonara Pack"],
           en: ["Choose your language", "A licensed music platform for your videos, films, games and other creative projects. Listen to previews and discover packs published by artists.", "Discover Sonara Pack"],
@@ -264,21 +272,53 @@
           ar: ["اختر لغتك", "منصة موسيقى مرخّصة لمقاطع الفيديو والأفلام والألعاب ومشاريعك الإبداعية الأخرى. استمع إلى مقتطفات واكتشف الحزم التي نشرها الفنانون.", "اكتشف Sonara Pack"],
           zh: ["选择你的语言", "为你的视频、电影、游戏和其他创意项目提供授权音乐的平台。试听音乐片段，探索由音乐人发布的音乐包。", "探索 Sonara Pack"],
         };
+        const labels = {
+          fr: "Langue du texte", en: "Text language", es: "Idioma del texto",
+          de: "Sprache des Textes", it: "Lingua del testo", pt: "Idioma do texto",
+          nl: "Taal van de tekst", pl: "Język tekstu", ro: "Limba textului",
+          ru: "Язык текста", tr: "Metin dili", sq: "Gjuha e tekstit",
+          id: "Bahasa teks", sw: "Lugha ya maandishi", ar: "لغة النص", zh: "文字语言",
+        };
+        const supports = (code) => Object.prototype.hasOwnProperty.call(copy, code);
         const candidates = [...(navigator.languages || []), navigator.language];
-        const language = candidates
+        const initialLanguage = candidates
           .map((value) => String(value || "").toLowerCase().split(/[-_]/)[0])
-          .find((code) => Object.prototype.hasOwnProperty.call(copy, code)) || "fr";
-        const [heading, description, navigation] = copy[language];
-        const direction = language === "ar" ? "rtl" : "ltr";
-        title.textContent = heading;
-        title.lang = intro.lang = language;
-        title.dir = intro.dir = direction;
-        if (description) intro.textContent = description;
+          .find(supports) || "fr";
         const nav = document.querySelector(".sonara-language-choice-public");
-        if (nav) {
-          nav.lang = language;
-          nav.setAttribute("aria-label", navigation);
+
+        for (const button of document.querySelectorAll("#sonaraLanguageChoiceGrid [data-language]")) {
+          const code = button.dataset.language;
+          const name = button.querySelector("strong")?.textContent.trim();
+          if (!supports(code) || !name) continue;
+          const option = new Option(name, code);
+          option.lang = code;
+          option.dir = code === "ar" ? "rtl" : "ltr";
+          select.add(option);
         }
+        if (!select.options.length) return;
+
+        function showPreview(code) {
+          const [heading, description, navigation] = copy[code];
+          const direction = code === "ar" ? "rtl" : "ltr";
+          title.textContent = heading;
+          title.lang = intro.lang = label.lang = select.lang = code;
+          title.dir = intro.dir = label.dir = direction;
+          label.textContent = labels[code];
+          intro.textContent = description || frenchIntro;
+          if (nav) {
+            nav.lang = code;
+            nav.setAttribute("aria-label", navigation);
+          }
+        }
+
+        // Preview only: no preference is saved and no entry button is activated.
+        select.value = initialLanguage;
+        showPreview(select.value || "fr");
+        intro.setAttribute("aria-live", "polite");
+        select.addEventListener("change", () => {
+          if (supports(select.value)) showPreview(select.value);
+        });
+        preview.hidden = false;
       })();
     </script>
 
