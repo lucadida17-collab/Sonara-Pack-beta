@@ -179,7 +179,7 @@
     return replacements ? result : value;
   }
 
-  function translateValue(value) {
+  function translateValue(value, { wholeText = false } = {}) {
     const normalized = canonicalize(value);
     if (!normalized) return normalized;
 
@@ -203,7 +203,7 @@
       );
     }
 
-    return translateByFragments(normalized);
+    return wholeText ? normalized : translateByFragments(normalized);
   }
 
   function shouldIgnoreElement(element) {
@@ -245,7 +245,8 @@
     const trimmed = source.trim();
     if (!trimmed) return;
 
-    const translated = translateValue(trimmed);
+    const wholeText = Boolean(node.parentElement.closest("[data-i18n-whole-text]"));
+    const translated = translateValue(trimmed, { wholeText });
     const leading = source.match(/^\s*/)?.[0] || "";
     const trailing = source.match(/\s*$/)?.[0] || "";
     const rendered = `${leading}${translated}${trailing}`;
