@@ -1,8 +1,0 @@
-Sonara Pack Pré-V1 : accueil sans franglais
-
-Deux fichiers : index.html et app/js/core/i18n.js.
-Le patch est une alternative au remplacement : appliquer le patch ou utiliser les deux fichiers, pas les deux. Sur un main plus récent, préférer git apply --check accueil-fallback-fr.patch puis git apply accueil-fallback-fr.patch, depuis la racine du dépôt.
-
-Le HTML public était déjà en français pour les deux phrases signalées. Le moteur pouvait les traduire par fragments en l’absence de traduction complète. Le bloc public utilise maintenant une traduction complète ou sa phrase française entière. L’ancien comportement est conservé hors du bloc. Le titre du sélecteur est en français sans JS. Le bloc accessoire est exclu des extraits de recherche. Les traductions et les 16 boutons existants ne sont pas modifiés.
-
-Pour une future révision des dictionnaires, traduire les phrases selon leur usage et conserver les noms de packs/pistes. Repères FR : Track = morceau dans le catalogue, piste dans un contexte multipiste ; Masters = enregistrements maîtres pour les droits, masters pour des fichiers livrés ; Licensing = licences ou gestion des licences selon le contexte. Éviter de remplacer ces termes globalement dans tous les JSON.
