@@ -610,8 +610,13 @@ function setupRegistrationSubmitProtection(form, submitSelector) {
 
   form._updateRegistrationSubmitState = updateSubmitState;
 
-  Object.entries(watchedFields).forEach(([field, input]) => {
-    input?.addEventListener("input", () => {
+  const observedValues = new Map();
+  const syncRegistrationFields = () => {
+    for (const [field, input] of Object.entries(watchedFields)) {
+      if (!input || observedValues.get(field) === input.value) continue;
+      observedValues.set(field, input.value);
+      // Invalidate any result still in flight for the previous value.
+      form._registrationRequestIds[field] += 1;
       if (form._registrationWaitingForCode) {
         form._registrationWaitingForCode = false;
         codeField.hidden = true;
@@ -631,8 +636,23 @@ function setupRegistrationSubmitProtection(form, submitSelector) {
 
       updateSubmitState();
       scheduleAvailabilityCheck(field);
-    });
-  });
+    }
+  };
+
+  form._syncRegistrationFields = syncRegistrationFields;
+  form.addEventListener("input", syncRegistrationFields);
+  form.addEventListener("change", syncRegistrationFields);
+  form.addEventListener("focusin", syncRegistrationFields);
+  // Autofill and password managers can set values without firing input/change.
+  const autofillCheck = setInterval(() => {
+    if (!form.isConnected) {
+      clearInterval(autofillCheck);
+      Object.values(availabilityTimers).forEach(clearTimeout);
+      return;
+    }
+    if (!document.hidden) syncRegistrationFields();
+  }, 400);
+  syncRegistrationFields();
 
   codeInput.addEventListener("input", () => {
     codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 6);
@@ -769,6 +789,8 @@ async function submitRegistration({
 
     if (!form._registrationWaitingForCode) {
       submitButton.textContent = "Envoi du code...";
+      form._syncRegistrationFields?.();
+      const revisions = { ...form._registrationRequestIds };
       await sendRegistrationVerificationCode({
         form,
         mail: profile.mail,
@@ -777,6 +799,13 @@ async function submitRegistration({
         phone: profile.phone
       });
 
+      form._syncRegistrationFields?.();
+      if (Object.keys(revisions).some((field) =>
+        revisions[field] !== form._registrationRequestIds[field]
+      )) {
+        submitButton.textContent = form._registrationOriginalButtonText;
+        return;
+      }
       form._registrationWaitingForCode = true;
       form._registrationSubmitting = false;
       codeField.hidden = false;
