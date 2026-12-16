@@ -1071,12 +1071,6 @@ btnLogin.addEventListener("click", () =>{
 
           if (!validatePasswordInput(passwordInput)) return;
 
-          console.log(firstnameInput.value);
-          console.log(lastnameInput.value);
-          console.log(dateInput.value);
-          console.log(mailInput.value);
-          console.log(passwordInput.value);
-          console.log(telInput.value);
 
           const profile = {
             firstname: firstnameInput.value,
@@ -1418,13 +1412,6 @@ btnLogin.addEventListener("click", () =>{
 
           if (!validatePasswordInput(passwordInput)) return;
 
-          console.log(firstnameInput.value);
-          console.log(lastnameInput.value);
-          console.log(dateInput.value);
-          console.log(mailInput.value);
-          console.log(passwordInput.value);
-          console.log(telInput.value);
-          console.log(pseudo.value);
           const profile = {
             firstname: firstnameInput.value,
             lastname: lastnameInput.value,
