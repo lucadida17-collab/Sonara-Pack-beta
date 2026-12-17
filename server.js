@@ -1954,6 +1954,11 @@ app.use("/downloads", (_req, res) => {
    HELPERS USERS / ACCOUNTS
 ========================= */
 
+function acceptsLoginRole(account, role) {
+  if (role === undefined) return true; // Older clients do not send a role.
+  return ["user", "artist", "both"].includes(role) && String(account?.role || "").toLowerCase() === role;
+}
+
 function acceptsLoginPhone(account, phone) {
   const submitted = normalizeLoginPhone(phone);
   if (!String(phone ?? "").trim()) return String(account?.role || "").toLowerCase() === "user";
@@ -3080,7 +3085,7 @@ registerLocalPasswordReset(app, {
 
 app.post("/api/login/live-check", async (req, res) => {
   try {
-    const { mail, password, phone } = req.body || {};
+    const { mail, password, phone, loginRole } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
     const rootUser = normalizedMail
@@ -3100,6 +3105,7 @@ app.post("/api/login/live-check", async (req, res) => {
         phone: Boolean(matchedAccount && acceptsLoginPhone(matchedAccount, phone) &&
           (String(phone ?? "").trim() || passwordMatches)),
         password: passwordMatches,
+        role: passwordMatches && acceptsLoginRole(matchedAccount, loginRole),
       },
     });
   } catch (error) {
@@ -3119,7 +3125,7 @@ app.post("/api/login/send-code", async (req, res) => {
   try {
     await cleanupVerificationStores();
 
-    const { mail, password, phone } = req.body || {};
+    const { mail, password, phone, loginRole } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
     if (!normalizedMail || !password) {
@@ -3138,6 +3144,7 @@ app.post("/api/login/send-code", async (req, res) => {
       (account) =>
         normalizeMail(account.mail) === normalizedMail &&
         verifyPassword(password, account.password) &&
+        acceptsLoginRole(account, loginRole) &&
         acceptsLoginPhone(account, phone),
     );
 
@@ -3177,7 +3184,7 @@ app.post("/api/login/send-code", async (req, res) => {
 
 app.post("/api/login", async (req, res) => {
   try {
-    const { mail, password, phone, verificationToken } = req.body || {};
+    const { mail, password, phone, loginRole, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
     if (
@@ -3215,6 +3222,7 @@ app.post("/api/login", async (req, res) => {
         (currentAccount) =>
           normalizeMail(currentAccount.mail) === normalizedMail &&
           verifyPassword(password, currentAccount.password) &&
+          acceptsLoginRole(currentAccount, loginRole) &&
           acceptsLoginPhone(currentAccount, phone),
       );
     }
@@ -3343,7 +3351,7 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
   try {
     await cleanupVerificationStores();
 
-    const { mail, password, phone } = req.body || {};
+    const { mail, password, phone, loginRole } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
     if (!normalizedMail || !password) {
@@ -3362,6 +3370,7 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
       (item) =>
         normalizeMail(item.mail) === normalizedMail &&
         verifyPassword(password, item.password) &&
+        acceptsLoginRole(item, loginRole) &&
         acceptsLoginPhone(item, phone),
     );
 
@@ -3404,7 +3413,7 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
 
 app.post("/api/accounts/login", async (req, res) => {
   try {
-    const { mail, password, phone, verificationToken } = req.body || {};
+    const { mail, password, phone, loginRole, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
     if (
@@ -3439,6 +3448,7 @@ app.post("/api/accounts/login", async (req, res) => {
       (item) =>
         normalizeMail(item.mail) === normalizedMail &&
         verifyPassword(password, item.password) &&
+        acceptsLoginRole(item, loginRole) &&
         acceptsLoginPhone(item, phone),
     );
 

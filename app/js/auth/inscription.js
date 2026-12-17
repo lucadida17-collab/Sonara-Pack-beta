@@ -388,6 +388,7 @@ async function checkRegistrationFieldAvailability(form, field) {
 
 
 function createLoginLiveVerifier({
+  loginRole,
   mailInput,
   passwordInput,
   phoneInput,
@@ -396,7 +397,7 @@ function createLoginLiveVerifier({
 }) {
   let timer = null;
   let requestId = 0;
-  const state = { mail: false, password: false, phone: false, pending: false };
+  const state = { mail: false, password: false, phone: false, role: false, pending: false };
 
   const publish = () => onStateChange?.({ ...state });
 
@@ -410,6 +411,7 @@ function createLoginLiveVerifier({
     state.mail = false;
     state.password = false;
     state.phone = false;
+    state.role = false;
 
     if (!mail) setMessage(mailInput);
     else if (!mailInput.checkValidity()) setMessage(mailInput, "Adresse e-mail invalide.", "error");
@@ -436,7 +438,7 @@ function createLoginLiveVerifier({
         const response = await fetch(`${API_URL}/api/login/live-check`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mail, password, phone })
+          body: JSON.stringify({ mail, password, phone, loginRole })
         });
         const data = await response.json();
         if (currentRequest !== requestId) return;
@@ -454,6 +456,7 @@ function createLoginLiveVerifier({
         state.mail = checks.mail === true;
         state.phone = checks.phone === true;
         state.password = checks.password === true;
+        state.role = state.password && checks.role !== false;
         state.pending = false;
 
         setMessage(
@@ -461,6 +464,10 @@ function createLoginLiveVerifier({
           state.mail ? "Adresse e-mail reconnue." : "Adresse e-mail incorrecte.",
           state.mail ? "success" : "error"
         );
+
+        if (state.password && !state.role) {
+          setMessage(mailInput, "Ce compte ne correspond pas au profil choisi.", "error");
+        }
 
         if (phone) {
           setMessage(
@@ -686,11 +693,11 @@ function showPermanentBanDialog({ mail, password, appealUntil, banReason, locked
   }
 }
 
-async function sendLoginVerificationCode({ mail, password, phone }) {
+async function sendLoginVerificationCode({ mail, password, phone, loginRole }) {
   const response = await fetch(`${API_URL}/api/login/send-code`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mail, password, phone })
+    body: JSON.stringify({ mail, password, phone, loginRole })
   });
   const data = await response.json();
 
@@ -1885,12 +1892,33 @@ function renderPasswordReset(initialMail = "") {
   });
 }
 
-function renderLogin() {
+function renderLogin(loginRole) {
+  if (!["user", "artist", "both"].includes(loginRole)) {
+    chaosPage.innerHTML = `
+      <section class="btn-login"><button type="button" class="login-btn" data-login-back>Retour</button></section>
+      <section class="chaos-hero"><h1>Vous étiez utilisateur, artiste ou les deux&nbsp;?</h1></section>
+      <section class="chaos-page">
+        <button type="button" class="chaos-card user-card" data-login-role="user"><i data-lucide="shopping-bag"></i><h2>Utilisateur</h2></button>
+        <button type="button" class="chaos-card artist-card" data-login-role="artist"><i data-lucide="music-2"></i><h2>Artiste</h2></button>
+        <button type="button" class="chaos-card both-card" data-login-role="both"><i data-lucide="layers-3"></i><h2>Les deux</h2></button>
+      </section>`;
+    window.lucide?.createIcons();
+    chaosPage.querySelector("[data-login-back]").addEventListener("click", renderChoicePage);
+    chaosPage.querySelectorAll("[data-login-role]").forEach(button => {
+      button.addEventListener("click", () => renderLogin(button.dataset.loginRole));
+    });
+    return;
+  }
+  const phoneRequired = loginRole !== "user";
+  const loginRoleLabel = { user: "Utilisateur", artist: "Artiste", both: "Les deux" }[loginRole];
   chaosPage.innerHTML = `
+  <div class="login-recovery-actions">
   <button type="button" class="login-recovery-trigger" data-password-reset>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="4.25"/><path d="m11 11 8 8m-3-3 2-2m-5-1 2-2" stroke-linecap="round"/></svg>
     <span>Mot de passe oublié ?</span>
   </button>
+  <button type="button" class="login-recovery-trigger" data-change-login-role>${loginRoleLabel} · Changer</button>
+  </div>
   <section class="btn-login">
   <button class="login-btn"><i data-lucide="user-plus"></i><span>S'inscrire</span></button>
   </section>
@@ -1909,7 +1937,7 @@ Connectez-vous à votre compte Sonara Pack.
 <section class="form-login">
    <input type="email" placeholder="Email" class="formulaire mail-input" autocomplete="email" required>
         <input type="password" placeholder="Mot de passe" class="formulaire password-input" minlength="8" maxlength="128" autocomplete="current-password" required>
-        <input type="tel" placeholder="Téléphone (facultatif pour les utilisateurs)" class="formulaire phone-input" autocomplete="tel">
+        <input type="tel" placeholder="${phoneRequired ? "Téléphone obligatoire" : "Téléphone (facultatif)"}" class="formulaire phone-input" autocomplete="tel" ${phoneRequired ? "required" : ""}>
 </section>
              <button type="submit" class="login" disabled>Envoyer le code de vérification</button>
             </form>
@@ -1921,6 +1949,7 @@ Connectez-vous à votre compte Sonara Pack.
     lucide.createIcons();
   }
 
+  chaosPage.querySelector("[data-change-login-role]").addEventListener("click", () => renderLogin());
   const loginForm = document.querySelector(".form-login");
   setupPasswordExperience(loginForm);
 
@@ -1943,7 +1972,7 @@ Connectez-vous à votre compte Sonara Pack.
   const codeInput = codeField.querySelector(".login-code-input");
   let waitingForCode = false;
   let submitting = false;
-  let liveChecks = { mail: false, password: false, phone: false, pending: false };
+  let liveChecks = { mail: false, password: false, phone: false, role: false, pending: false };
 
   const resetCodeStep = () => {
     if (!waitingForCode) return;
@@ -1963,6 +1992,8 @@ Connectez-vous à votre compte Sonara Pack.
       liveChecks.mail &&
       liveChecks.password &&
       liveChecks.phone &&
+      liveChecks.role &&
+      (!phoneRequired || Boolean(normalizeLoginPhone(phoneInput.value))) &&
       !liveChecks.pending
     );
 
@@ -1974,6 +2005,7 @@ Connectez-vous à votre compte Sonara Pack.
   };
 
   const liveVerifier = createLoginLiveVerifier({
+    loginRole,
     mailInput,
     passwordInput,
     phoneInput,
@@ -2030,7 +2062,7 @@ Connectez-vous à votre compte Sonara Pack.
 
       if (!waitingForCode) {
         loginBtn.textContent = "Envoi du code...";
-        await sendLoginVerificationCode({ mail, password, phone });
+        await sendLoginVerificationCode({ mail, password, phone, loginRole });
 
         waitingForCode = true;
         codeField.hidden = false;
@@ -2052,7 +2084,7 @@ Connectez-vous à votre compte Sonara Pack.
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ mail, password, phone, verificationToken })
+        body: JSON.stringify({ mail, password, phone, loginRole, verificationToken })
       });
       const data = await response.json();
 

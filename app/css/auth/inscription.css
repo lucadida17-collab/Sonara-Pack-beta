@@ -1228,3 +1228,16 @@ button {
   border-color: #83edb2; box-shadow: 0 0 0 1px #83edb233;
 }
 .login-recovery-trigger[hidden] { display: none; }
+
+.login-role-change {
+  display: inline-block; margin: .4rem; border: 0; background: transparent;
+  color: #a7d9ff; font: inherit; text-decoration: underline; cursor: pointer;
+}
+.login-role-change:focus-visible { outline: 2px solid #a7d9ff; outline-offset: 3px; }
+
+.login-recovery-actions {
+  position: fixed; top: max(18px, env(safe-area-inset-top)); left: clamp(12px, 3vw, 24px);
+  z-index: 30; display: flex; flex-direction: column; align-items: flex-start; gap: .45rem;
+}
+.login-recovery-actions .login-recovery-trigger { position: static; }
+.login-recovery-actions .login-role-change { margin: 0 .45rem; padding: .2rem .15rem; }

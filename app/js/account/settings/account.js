@@ -1896,6 +1896,7 @@ async function renderAddAccount() {
 
 
 function createExistingAccountLiveVerifier({
+  loginRole,
   mailInput,
   passwordInput,
   phoneInput,
@@ -1903,7 +1904,7 @@ function createExistingAccountLiveVerifier({
 }) {
   let timer = null;
   let requestId = 0;
-  const state = { mail: false, password: false, phone: false, pending: false };
+  const state = { mail: false, password: false, phone: false, role: false, pending: false };
 
   const publish = () => onStateChange?.({ ...state });
 
@@ -1917,6 +1918,7 @@ function createExistingAccountLiveVerifier({
     state.mail = false;
     state.password = false;
     state.phone = false;
+    state.role = false;
 
     if (!mail) setAccountFieldMessage(mailInput);
     else if (!mailInput.checkValidity()) setAccountFieldMessage(mailInput, "Adresse e-mail invalide.", "error");
@@ -1943,7 +1945,7 @@ function createExistingAccountLiveVerifier({
         const response = await fetch(`${API_URL}/api/login/live-check`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ mail, password, phone })
+          body: JSON.stringify({ mail, password, phone, loginRole })
         });
         const data = await response.json();
         if (currentRequest !== requestId) return;
@@ -1952,6 +1954,7 @@ function createExistingAccountLiveVerifier({
         state.mail = checks.mail === true;
         state.phone = checks.phone === true;
         state.password = checks.password === true;
+        state.role = state.password && checks.role !== false;
         state.pending = false;
 
         setAccountFieldMessage(
@@ -1959,6 +1962,10 @@ function createExistingAccountLiveVerifier({
           state.mail ? "Adresse e-mail reconnue." : "Adresse e-mail incorrecte.",
           state.mail ? "success" : "error"
         );
+
+        if (state.password && !state.role) {
+          setAccountFieldMessage(mailInput, "Ce compte ne correspond pas au profil choisi.", "error");
+        }
 
         if (phone) {
           setAccountFieldMessage(
@@ -1991,11 +1998,11 @@ function createExistingAccountLiveVerifier({
   return { state, schedule };
 }
 
-async function sendExistingAccountLoginVerificationCode({ mail, password, phone }) {
+async function sendExistingAccountLoginVerificationCode({ mail, password, phone, loginRole }) {
   const response = await fetch(`${API_URL}/api/accounts/login/send-code`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mail, password, phone })
+    body: JSON.stringify({ mail, password, phone, loginRole })
   });
   const data = await response.json();
 
@@ -2019,7 +2026,25 @@ async function verifyExistingAccountLoginCode({ mail, code }) {
   return data.verificationToken;
 }
 
-function renderConnectExistingAccount() {
+function renderConnectExistingAccount(loginRole) {
+  if (!["user", "artist", "both"].includes(loginRole)) {
+    appLayout.innerHTML = `<section class="account-page">
+      ${renderAccountHeader("Compte existant")}
+      <div class="account-content"><h2>Vous étiez utilisateur, artiste ou les deux&nbsp;?</h2>
+        <div class="add-account-role-choice">
+          <button type="button" class="add-account-role-card" data-login-role="user"><i data-lucide="user-round"></i><span>Utilisateur</span></button>
+          <button type="button" class="add-account-role-card" data-login-role="artist"><i data-lucide="music-2"></i><span>Artiste</span></button>
+          <button type="button" class="add-account-role-card" data-login-role="both"><i data-lucide="layers-3"></i><span>Les deux</span></button>
+        </div></div></section>`;
+    window.lucide?.createIcons();
+    appLayout.querySelector(".settings-back-button").addEventListener("click", renderAddAccount);
+    appLayout.querySelectorAll("[data-login-role]").forEach(button => {
+      button.addEventListener("click", () => renderConnectExistingAccount(button.dataset.loginRole));
+    });
+    return;
+  }
+  const phoneRequired = loginRole !== "user";
+  const loginRoleLabel = { user: "Utilisateur", artist: "Artiste", both: "Les deux" }[loginRole];
   appLayout.innerHTML = `
     <section class="account-page">
       ${renderAccountHeader("Compte existant")}
@@ -2037,13 +2062,14 @@ function renderConnectExistingAccount() {
             </div>
           </div>
           <div class="account-validation-field">
-            <input type="tel" class="account-input connect-account-phone" placeholder="Téléphone (facultatif pour les utilisateurs)" autocomplete="tel">
+            <input type="tel" class="account-input connect-account-phone" placeholder="${phoneRequired ? "Téléphone obligatoire" : "Téléphone (facultatif)"}" autocomplete="tel" ${phoneRequired ? "required" : ""}>
           </div>
           <div class="account-validation-field connect-code-field" hidden>
             <input type="text" class="account-input connect-account-code" placeholder="Code à 6 chiffres" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
           </div>
           <button type="submit" class="account-save-button connect-existing-account-submit" disabled>Envoyer le code de vérification</button>
-          <a class="account-password-recovery" href="/app/pages/auth/inscription.html?mode=password-reset">Mot de passe oublié ?</a>
+          <a class="account-password-recovery" href="/app/pages/auth/inscription.html?mode=password-reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="4.25"/><path d="m11 11 8 8m-3-3 2-2m-5-1 2-2" stroke-linecap="round"/></svg><span>Mot de passe oublié ?</span></a>
+          <button type="button" class="account-password-recovery" data-change-login-role>${loginRoleLabel} · Changer</button>
         </form>
       </div>
     </section>
@@ -2052,6 +2078,7 @@ function renderConnectExistingAccount() {
   lucide.createIcons();
   document.querySelector(".settings-back-button").addEventListener("click", renderAddAccount);
 
+  appLayout.querySelector("[data-change-login-role]").addEventListener("click", () => renderConnectExistingAccount());
   const form = document.querySelector(".connect-existing-account-form");
   const submitButton = form.querySelector(".connect-existing-account-submit");
   const mailInput = form.querySelector(".connect-account-mail");
@@ -2062,7 +2089,7 @@ function renderConnectExistingAccount() {
   const codeField = form.querySelector(".connect-code-field");
   let waitingForCode = false;
   let submitting = false;
-  let liveChecks = { mail: false, password: false, phone: false, pending: false };
+  let liveChecks = { mail: false, password: false, phone: false, role: false, pending: false };
 
   const resetCodeStep = () => {
     if (!waitingForCode) return;
@@ -2095,6 +2122,8 @@ function renderConnectExistingAccount() {
       liveChecks.mail &&
       liveChecks.password &&
       liveChecks.phone &&
+      liveChecks.role &&
+      (!phoneRequired || Boolean(normalizeLoginPhone(phoneInput.value))) &&
       !liveChecks.pending
     );
     const codeReady = /^\d{6}$/.test(codeInput.value.trim());
@@ -2107,6 +2136,7 @@ function renderConnectExistingAccount() {
   };
 
   const liveVerifier = createExistingAccountLiveVerifier({
+    loginRole,
     mailInput,
     passwordInput,
     phoneInput,
@@ -2191,7 +2221,7 @@ function renderConnectExistingAccount() {
 
       if (!waitingForCode) {
         submitButton.textContent = "Envoi du code...";
-        await sendExistingAccountLoginVerificationCode({ mail, password, phone });
+        await sendExistingAccountLoginVerificationCode({ mail, password, phone, loginRole });
 
         waitingForCode = true;
         codeField.hidden = false;
@@ -2211,7 +2241,7 @@ function renderConnectExistingAccount() {
       const response = await fetch(`${API_URL}/api/accounts/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mail, password, phone, verificationToken })
+        body: JSON.stringify({ mail, password, phone, loginRole, verificationToken })
       });
       const data = await response.json();
 
