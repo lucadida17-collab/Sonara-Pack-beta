@@ -37,6 +37,7 @@ const {
   registerFounderFinance,
 } = require("./backend/features/finance/founder-finance");
 const { registerFounderReader } = require("./backend/features/growth/founder-reader");
+const { registerFounderModerationReader } = require("./backend/features/growth/founder-moderation-reader");
 const {
   buildPlatformGrowth,
   registerPlatformGrowth,
@@ -7906,6 +7907,20 @@ registerFounderReader({
     getPacks: () => packsCollection.find({}).toArray(),
   }),
   loadSeo: () => app.locals.seoRadar?.cachedSummary(),
+});
+
+registerFounderModerationReader({
+  app,
+  loadReports: (limit) => licenseEvidenceCollection
+    .find({ environment: "main", recordType: "RIGHTS_INCIDENT", status: "PENDING" }, {
+      projection: { _id: 0, incidentId: 1, incidentType: 1, createdAt: 1 },
+    })
+    .sort({ createdAt: -1, incidentId: -1 }).limit(limit).toArray(),
+  loadAppeals: (limit) => moderationAppealsCollection
+    .find({ environment: "main", appealSubmitted: true, active: true, status: "pending" }, {
+      projection: { _id: 0, appealId: 1, decisionType: 1, submittedAt: 1, createdAt: 1 },
+    })
+    .sort({ submittedAt: -1, createdAt: -1, appealId: -1 }).limit(limit).toArray(),
 });
 
 app.get("/api/founder/health", requireFounderKey, async (_req, res) => {
