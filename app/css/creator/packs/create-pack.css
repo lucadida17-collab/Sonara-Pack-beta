@@ -3936,6 +3936,13 @@ a.sonara-pack-book-card,
 /* Pre-V1 — simple preview selector, no commercial dependencies. */
 .create-preview-track-list { display:grid; gap:16px; margin:20px 0; }
 .create-preview-track { background:#101010; color:#fff; border:1px solid #313131; border-radius:16px; padding:20px; }
+.create-audio-panel {border:1px solid rgba(151,194,255,.25);border-radius:14px;padding:12px 14px;margin-top:8px;}
+.create-audio-panel summary {cursor:pointer;font-weight:650;}
+.create-audio-panel summary small {display:inline-block;margin-left:.5rem;color:#bac8de;font-weight:400;}
+.create-audio-panel[open] summary {margin-bottom:14px;}
+.create-audio-panel[data-listening-panel] label {display:grid;grid-template-columns:1fr auto;gap:6px;margin:12px 0;}
+.create-audio-panel[data-listening-panel] input[type=range] {grid-column:1 / -1;width:100%;accent-color:#72bcff;}
+.create-audio-panel output {font-variant-numeric:tabular-nums;}
 .create-preview-track-head {display:flex;flex-direction:column;gap:7px;}
 .create-preview-track-head strong {font-size:1.05rem;}
 .create-preview-track-head small,.create-preview-hint {color:#a9a9a9;line-height:1.5;}
@@ -3999,3 +4006,9 @@ a.sonara-pack-book-card,
   .create-license-step .create-rights-tracks { padding: 12px; }
   .create-license-step .create-rights-kind-list { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Inline validation for LOCAL V1 only (element absent in other modes). */
+.local-license-errors { padding: 12px 15px; border: 1px solid #d97474; border-radius: 12px; background: rgba(130,38,38,.22); color: #ffd1d1; font-size: .9rem; line-height: 1.5; scroll-margin-top: 100px; }
+.local-license-errors[hidden] { display: none !important; }
+.local-license-errors p { margin: 0; }
+.local-license-errors p + p { margin-top: 6px; }

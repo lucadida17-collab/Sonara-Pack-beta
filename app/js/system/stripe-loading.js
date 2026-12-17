@@ -166,7 +166,8 @@ async function createCheckoutSession() {
           resourceId: purchase.resourceId,
           purchaseType: purchase.purchaseType,
           licenseVersion: purchase.licenseVersion,
-          licenseId: purchase.licenseId
+          licenseId: purchase.licenseId,
+          ...(purchase.acceptedDuration!==undefined ? {acceptedDuration:purchase.acceptedDuration} : {})
         }),
         signal: controller.signal
       });

@@ -6,6 +6,17 @@ let autoPlaylistPayload = null;
 let homeQuickPreview = null;
 
 
+const homeCommercialState = window.SonaraCommercial;
+if (homeCommercialState?.getState?.().environment === "local") {
+  Promise.resolve(homeCommercialState.ready())
+    .then(state => {
+      const confirmedLocalV1 = state?.confirmedByApi === true &&
+        state.environment === "local" && state.mode === "COMMERCIAL";
+      document.body.classList.toggle("home-local-v1", confirmedLocalV1);
+    })
+    .catch(() => {});
+}
+
 const HOME_RAIL_ITEM_LIMIT = 12;
 const HOME_RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const HOME_RECENT_LIMIT = 12;

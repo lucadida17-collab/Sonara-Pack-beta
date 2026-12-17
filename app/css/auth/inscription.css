@@ -1062,3 +1062,169 @@ button {
   min-width: 0;
   padding: 0;
 }
+
+.registration-code-field[hidden] {
+  display: none;
+}
+
+/* Notice de bannissement Sonara Pack */
+#sonara-permanent-ban {
+  position: fixed; inset: 0; margin: auto;
+  box-sizing: border-box; width: min(94vw, 35rem); max-height: 88vh; max-height: 88dvh;
+  overflow: auto; padding: clamp(1.25rem, 5vw, 2.4rem); border-radius: 1.5rem;
+  color: #fff4f4; background: linear-gradient(145deg, #690e1a 0%, #38080f 55%, #200509 100%);
+  border: 1px solid #ff687580; box-shadow: 0 24px 80px #190003ba;
+  font: inherit; text-align: left;
+}
+#sonara-permanent-ban[open] { animation: sonara-ban-in 200ms ease-out both; }
+#sonara-permanent-ban::backdrop { background: #200106d9; backdrop-filter: blur(7px); }
+@keyframes sonara-ban-in { from { opacity: 0; transform: translateY(10px) scale(.99); } }
+@media (prefers-reduced-motion: reduce) { #sonara-permanent-ban[open] { animation: none; } }
+#sonara-permanent-ban .ban-identity { display: flex; align-items: center; gap: .85rem; margin-bottom: 1.15rem; }
+#sonara-permanent-ban .ban-mark { display: block; flex: none; width: 3rem; height: 3rem; color: #ff777f; background: #240408; border-radius: .75rem; }
+#sonara-permanent-ban .ban-brand { color: #ffadb2; font-size: .75rem; letter-spacing: .16em; font-weight: 750; text-transform: uppercase; }
+#sonara-permanent-ban h2 { margin: .55rem 0 .75rem; font-size: clamp(1.55rem, 5vw, 2.25rem); color: #fff; line-height: 1.15; }
+#sonara-permanent-ban p { margin: .7rem 0 1rem; line-height: 1.55; color: #ffdde0; }
+#sonara-permanent-ban form:not([hidden]), #sonara-permanent-ban label { display: grid; gap: .55rem; }
+#sonara-permanent-ban form { margin: 1rem 0; gap: .9rem; }
+#sonara-permanent-ban input, #sonara-permanent-ban input, #sonara-permanent-ban textarea { color-scheme: dark; }
+#sonara-permanent-ban textarea {
+  box-sizing: border-box; width: 100%; padding: .8rem .9rem; border: 1px solid #ff8b9377;
+  background: #27070c; border-radius: .65rem; color: #fff; font: inherit;
+}
+#sonara-permanent-ban textarea { min-height: 6rem; resize: vertical; }
+#sonara-permanent-ban button {
+  position: static; transform: none; width: auto; min-height: 2.75rem;
+  padding: .65rem 1rem; border: 1px solid #ff989d80; border-radius: .75rem;
+  background: linear-gradient(135deg, #9d1625, #730b18); color: #fff4f4; font: inherit; font-weight: 700;
+}
+#sonara-permanent-ban [data-close] { background: transparent; color: #ffdde0; }
+#sonara-permanent-ban button:disabled { opacity: .6; cursor: wait; }
+#sonara-permanent-ban :focus-visible { outline: 2px solid #ffc0c4; outline-offset: 3px; }
+#sonara-permanent-ban [hidden] { display: none !important; }
+
+#sonara-permanent-ban .ban-reason {
+  margin: 1.15rem 0; padding: .85rem 1rem; border-inline-start: 3px solid #ff6977;
+  background: #210407; border-radius: .65rem;
+}
+#sonara-permanent-ban .ban-reason h3 { margin: 0 0 .4rem; color: #ffb1b8; font-size: .9rem; }
+#sonara-permanent-ban .ban-reason p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  #sonara-permanent-ban[open] .ban-reason:not([hidden]) { animation: sonara-ban-in 280ms 100ms ease-out both; }
+}
+
+.ban-lifted-notice {
+  position: fixed;
+  inset: max(1rem, env(safe-area-inset-top)) 1rem auto;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(28rem, calc(100% - 2rem));
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+  padding: .85rem 1rem;
+  border: 1px solid #65d9ee65;
+  border-radius: 1rem;
+  background: linear-gradient(130deg, #123657, #10243f 72%);
+  color: #f0fbff;
+  box-shadow: 0 14px 36px #03102280;
+  pointer-events: none;
+}
+.ban-lifted-notice p { margin: .25rem 0 0; color: #b6dce9; font-size: .9rem; }
+.ban-lifted-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  color: #a7f5ff;
+  background: #64d9ee25;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ban-lifted-notice { animation: sonara-ban-lifted-in 260ms ease-out both; }
+}
+@keyframes sonara-ban-lifted-in {
+  from { opacity: 0; transform: translateY(-.5rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.password-reset-link {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: #a7d9ff;
+  padding: .45rem 0;
+  font: inherit;
+  cursor: pointer;
+}
+.password-reset-link:hover { text-decoration: underline; }
+.password-reset-link:focus-visible { outline: 2px solid #a7d9ff; outline-offset: 3px; }
+.password-reset-form label, .password-reset-form fieldset:not([hidden]) {
+  display: grid;
+  gap: .55rem;
+}
+.password-reset-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.password-reset-form [role="status"] { min-height: 1.4em; color: #a7d9ff; }
+
+.login-code-field[hidden] { display: none; }
+.login-recovery-trigger {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  left: clamp(12px, 3vw, 24px);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .6rem .8rem;
+  border: 1px solid #477fa6;
+  border-radius: 12px;
+  color: #e3f5ff;
+  background: linear-gradient(130deg, #102740, #153a54);
+  box-shadow: inset 0 1px 0 #83dcff2c;
+  cursor: pointer;
+  line-height: 1.2;
+  font-family: inherit;
+  font-size: clamp(.72rem, 2.8vw, .87rem);
+  font-weight: 650;
+}
+.login-recovery-trigger svg { width: 18px; height: 18px; flex: none; color: #87dcff; }
+.login-recovery-trigger:hover { border-color: #87dcff; background: #193e5b; }
+.login-recovery-trigger:focus-visible { outline: 2px solid #a7d9ff; outline-offset: 3px; }
+@media (max-width: 380px) {
+  .login-recovery-trigger { gap: .3rem; padding: .55rem .5rem; }
+  .login-recovery-trigger svg { width: 15px; height: 15px; }
+}
+.password-reset-form .password-reset-submit {
+  background: #fff; color: #0c1930; border: 1px solid #fff;
+  transition: background-color .26s ease, color .26s ease, opacity .26s ease;
+}
+.password-reset-form .password-reset-submit:disabled {
+  opacity: .30; background: transparent; color: #fff; cursor: not-allowed; transform: none; box-shadow: none;
+}
+.password-reset-form input[aria-invalid="true"] { border-color: #ff8994; }
+#reset-mail-error { color: #ffadb6; }
+#reset-mail-error[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .password-reset-form .password-reset-submit { transition: none; }
+}
+.password-reset-form .password-reset-error, .password-reset-form [data-tone="error"] { color: #ffadb6; }
+.password-reset-error[hidden] { display: none; }
+.password-reset-form [data-tone="success"] { color: #83edb2; }
+.password-reset-form .reset-password-wrap { position: relative; display: block; min-width: 0; }
+.password-reset-form .reset-password-wrap input { padding-inline-end: 3rem; }
+.password-reset-form .reset-eye {
+  position: absolute; inset-inline-end: .4rem; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
+  border: 0; border-radius: .6rem; color: #b7d7f7; background: transparent; cursor: pointer;
+}
+.password-reset-form .reset-eye:hover { background: #20436b; }
+.password-reset-form .reset-eye:focus-visible { outline: 2px solid #a7d9ff; }
+.password-reset-form .reset-eye svg { width: 1.2rem; height: 1.2rem; }
+.password-reset-form .reset-eye[aria-pressed="false"] .reset-eye-on,
+.password-reset-form .reset-eye[aria-pressed="true"] .reset-eye-off,
+.password-reset-form [hidden] { display: none; }
+.password-reset-form input[data-password-state="valid"][aria-invalid="false"] {
+  border-color: #83edb2; box-shadow: 0 0 0 1px #83edb233;
+}
+.login-recovery-trigger[hidden] { display: none; }

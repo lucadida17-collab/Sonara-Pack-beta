@@ -676,6 +676,9 @@ async function verifySonaraSession(options = {}) {
     );
 
     if ([401, 403, 404].includes(response.status)) {
+      if (await window.SonaraSession?.checkBanNotice?.().catch(() => null)) {
+        return { ok: false, mode, reason: "banned", profile: null };
+      }
       clearSonaraLocalSession();
 
       if (redirectOnFailure) {

@@ -82,6 +82,70 @@ function managePackStatusLabel(status) {
   }[String(status || "draft").toLowerCase()] || "Brouillon";
 }
 
+function bindManagePackChannels(panel, packId) {
+  if (!panel) return;
+  const status = panel.querySelector("[data-channels-status]");
+  const list = panel.querySelector("[data-channels-list]");
+  const help = panel.querySelector("[data-channels-help]");
+  const labels = {youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", twitch: "Twitch"};
+  const date = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeZone: "UTC"});
+  let revision = 0;
+  panel.addEventListener("toggle", async () => {
+    if (!panel.open) return;
+    const run = ++revision;
+    list.replaceChildren();
+    help.replaceChildren();
+    help.hidden = true;
+    status.textContent = "Chargement…";
+    try {
+      const api = await managePackWaitForApi();
+      const response = await fetch(api + "/api/creator/packs/" + encodeURIComponent(packId) + "/licensed-channels",
+        { headers: {Accept: "application/json"}, cache: "no-store", signal: AbortSignal.timeout(9000) });
+      const result = await managePackReadJson(response);
+      if (run !== revision) return;
+      if (!response.ok || !Array.isArray(result.channels)) throw new Error("Liste indisponible. Réessaie.");
+      const youtube = new Set();
+      for (const channel of result.channels) {
+        if (!Object.hasOwn(labels, channel.platform)) continue;
+        const li = document.createElement("li");
+        const scope = channel.scope === "track" ? "Morceau : " + (channel.trackTitle || "titre non archivé") : "Pack complet";
+        const expires = channel.expiresAt ? " · Jusqu’au " + date.format(new Date(channel.expiresAt)) : "";
+        li.textContent = labels[channel.platform] + " · " + scope + expires + " · " + channel.url;
+        list.append(li);
+        if (channel.platform === "youtube") youtube.add(channel.url);
+      }
+      status.textContent = list.children.length ? "Chaînes vérifiées que les titulaires ont choisi de partager." : "Aucune chaîne vérifiée et partagée pour ce pack.";
+      if (youtube.size) {
+        const heading = document.createElement("h3");
+        heading.textContent = "Content ID · Liste blanche YouTube";
+        const note = document.createElement("p");
+        note.textContent = "Pour l’artiste ou le distributeur habilité uniquement. Une mise en liste blanche concerne la chaîne, pas seulement ce pack, et ne retire pas les réclamations existantes. Pour un morceau ou une durée limitée, privilégie le traitement de la réclamation au cas par cas.";
+        const link = document.createElement("a");
+        link.href = "https://support.google.com/youtube/answer/6070344?hl=fr";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = "Guide officiel YouTube";
+        const draft = document.createElement("textarea");
+        draft.readOnly = true;
+        draft.rows = Math.min(5, youtube.size);
+        draft.setAttribute("aria-label", "Liens de chaînes YouTube à copier");
+        draft.value = [...youtube].join("\n");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Copier les liens YouTube";
+        button.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(draft.value); }
+          catch { draft.focus(); draft.select(); }
+        });
+        help.append(heading, note, link, draft, button);
+        help.hidden = false;
+      }
+    } catch (error) {
+      if (run === revision) status.textContent = "Impossible de charger les chaînes. Ferme puis rouvre cette section.";
+    }
+  });
+}
+
 function managePackCloneLicense(value) {
   const source = value && typeof value === "object" ? value : {};
   return {
@@ -119,11 +183,13 @@ async function managePackReadJson(response) {
   }
 }
 
-function managePackToast(message, type = "success") {
+function managePackToast(message, type = "success", exact = false) {
   const toast = document.createElement("div");
   toast.className = `manage-pack-toast manage-pack-toast-${type}`;
+  if (exact) toast.setAttribute("data-i18n-whole-text", "");
   toast.textContent = message;
   document.body.appendChild(toast);
+  if (exact) window.SonaraI18n?.refresh?.();
   requestAnimationFrame(() => toast.classList.add("show"));
   window.setTimeout(() => {
     toast.classList.remove("show");
@@ -131,11 +197,13 @@ function managePackToast(message, type = "success") {
   }, 3300);
 }
 
+const MANAGE_PACK_LICENSE_PLATFORMS = [["youtube","YouTube",""],["tiktok","TikTok",""],["instagram","Instagram",""],["twitch","Twitch",""]];
+
 function managePackCheckboxGroup(items, values, type) {
   return items.map(([key, title, description]) => `
     <label class="license-choice ${values[key] ? "is-active" : ""}">
       <input type="checkbox" name="${type}_${key}" ${values[key] ? "checked" : ""}>
-      <span class="license-choice-icon"><i data-lucide="${type === "permission" ? "check" : "ban"}"></i></span>
+      <span class="license-choice-icon"><i data-lucide="${type === "restriction" ? "ban" : "check"}"></i></span>
       <span>
         <strong>${managePackEscape(title)}</strong>
         <small>${managePackEscape(description)}</small>
@@ -163,6 +231,9 @@ function managePackFormLicense(form) {
     restrictions: Object.fromEntries(
       MANAGE_PACK_RESTRICTIONS.map(([key]) => [key, data.get(`restriction_${key}`) === "on"])
     ),
+    ...(form.querySelector("[data-license-platforms]") ? {
+      allowedPlatforms: MANAGE_PACK_LICENSE_PLATFORMS.map(([key]) => key).filter(key => data.has("platform_" + key))
+    } : {}),
     customPermissions: String(data.get("customPermissions") || "")
       .split("\n").map((item) => item.trim()).filter(Boolean),
     customRestrictions: String(data.get("customRestrictions") || "")
@@ -180,6 +251,7 @@ function managePackPreviewItems(items, values, customItems) {
 
 function updateManagePackLicensePreview(form, version = 1) {
   const license = managePackFormLicense(form);
+  if (form.dataset.localLicenseReview === "true") window.SonaraLocalLicenseValidation.show(form, window.SonaraLocalLicenseValidation.issues(license));
   const permissions = managePackPreviewItems(
     MANAGE_PACK_PERMISSIONS,
     license.permissions,
@@ -197,19 +269,19 @@ function updateManagePackLicensePreview(form, version = 1) {
   preview.innerHTML = `
     <div class="license-preview-head">
       <span><i data-lucide="shield-check"></i>Licence v${Number(version || 1)}</span>
-      <strong>${managePackEscape(license.name || "Licence Sonara")}</strong>
+      <strong ${form.dataset.localLicenseReview === "true" && license.name !== "Licence standard Sonara" ? "data-user-content" : ""}>${managePackEscape(license.name || "Licence Sonara")}</strong>
     </div>
     <div class="license-preview-columns">
       <section>
         <h3><i data-lucide="circle-check-big"></i>Vous pouvez</h3>
         <ul>${permissions.length
-          ? permissions.map((item) => `<li>${managePackEscape(item)}</li>`).join("")
+          ? permissions.map((item, index) => `<li ${form.dataset.localLicenseReview === "true" && index >= MANAGE_PACK_PERMISSIONS.filter(([key]) => license.permissions[key]).length ? "data-user-content" : ""}>${managePackEscape(item)}</li>`).join("")
           : "<li>Aucune permission sélectionnée.</li>"}</ul>
       </section>
       <section class="is-restricted">
         <h3><i data-lucide="circle-slash-2"></i>Interdit</h3>
         <ul>${restrictions.length
-          ? restrictions.map((item) => `<li>${managePackEscape(item)}</li>`).join("")
+          ? restrictions.map((item, index) => `<li ${form.dataset.localLicenseReview === "true" && index >= MANAGE_PACK_RESTRICTIONS.filter(([key]) => license.restrictions[key]).length ? "data-user-content" : ""}>${managePackEscape(item)}</li>`).join("")
           : "<li>Aucune restriction supplémentaire.</li>"}</ul>
       </section>
     </div>
@@ -269,7 +341,9 @@ async function loadManagePackModerationRequest(pack) {
 }
 
 function renderManagePack(pack) {
-  const license = managePackCloneLicense(pack.license);
+  const isLocalV1Review = pack.localV1LicenseReviewEnabled === true;
+  const durationEnabled = isLocalV1Review && ["", "audio"].includes(String(pack.contentType||"audio").toLowerCase()) && Boolean(window.SonaraLicenseDuration);
+  const license = managePackCloneLicense(isLocalV1Review && pack.localV1LicenseReview?.scope === "update" ? pack.localV1LicenseReview.license : pack.license);
   const title = pack.title || pack.name || "Pack sans titre";
   const status = String(pack.status || "draft").toLowerCase();
   const cover = managePackMediaUrl(pack.coverPack);
@@ -299,7 +373,7 @@ function renderManagePack(pack) {
         <div class="manage-pack-meta">
           <span class="manage-pack-status status-${managePackEscape(status)}">${managePackEscape(managePackStatusLabel(status))}</span>
           <span><i data-lucide="${["midi", "daw"].includes(String(pack.contentType || "audio").toLowerCase()) ? "file-cog" : "music-2"}"></i>${["midi", "daw"].includes(String(pack.contentType || "audio").toLowerCase()) ? `${Number(pack.resourceCount || pack.resources?.length || 0)} ressources` : `${Number(pack.trackCount || pack.tracks?.length || 0)} tracks`}</span>
-          <span><i data-lucide="shield-check"></i>Licence v${Number(license.version || 1)}</span>
+          <span><i data-lucide="shield-check"></i>Licence v${Number(pack.license?.version || 1)}</span>
         </div>
       </div>
     </section>
@@ -313,12 +387,13 @@ function renderManagePack(pack) {
     </nav>
 
     <section class="manage-preview-settings" data-manage-panel-content="edit" hidden>
-      <header><p class="manage-pack-eyebrow">MODIFIER LE PACK</p><h2>Modifier les informations</h2><p>Un nouveau fichier audio ou un changement de contenu renvoie le pack en modération. Le temps fort seul se règle dans l'option dédiée, sans modération.</p></header>
+      <header><p class="manage-pack-eyebrow">MODIFIER LE PACK</p><h2>Modifier les informations</h2><p>Les repères d’écoute intégrale s’appliquent sans modération. Remplacer un MP3 remet ses repères à zéro et demande une nouvelle validation.</p></header>
       <form class="manage-pack-edit-form">
         <label>Nom du pack <input type="text" name="title" maxlength="70" required value="${managePackEscape(title)}"></label>
         <label>Prix (laisser vide pour conserver) <input name="price" inputmode="decimal" placeholder="${managePackEscape(pack.price || "Gratuit")}"></label>
         ${(pack.tracks || []).map((track,index)=>`<fieldset class="manage-edit-track"><legend>Morceau ${index+1}</legend>
           <label>Titre <input name="trackTitle_${index}" maxlength="70" required value="${managePackEscape(track.title || "")}"></label>
+          ${window.SonaraListeningEditor.fields(track, index)}
           <label>Remplacer le fichier MP3 (facultatif) <input name="trackAudio_${index}" type="file" accept=".mp3,audio/mpeg"></label>
         </fieldset>`).join("")}
         <label class="manage-audio-rights-confirmation" hidden>
@@ -356,7 +431,7 @@ function renderManagePack(pack) {
     </section>
 
     <section class="manage-pack-layout" data-manage-panel-content="license" hidden>
-      <form class="license-editor" data-license-version="${Number(license.version || 1)}">
+      <form class="license-editor" data-local-license-review="${isLocalV1Review}" data-license-version="${Number(license.version || 1)}">
         <div class="license-section-heading">
           <div>
             <p class="manage-pack-eyebrow">LICENCE DU PACK</p>
@@ -369,12 +444,15 @@ function renderManagePack(pack) {
           </button>
         </div>
 
+        ${isLocalV1Review ? '<div class="local-license-errors" data-local-license-errors data-i18n-whole-text role="alert" hidden></div>' : ""}
         <label class="license-name-field">
           <span>Nom de la licence</span>
-          <input name="licenseName" maxlength="90" value="${managePackEscape(license.name)}" required>
+          <input name="licenseName" maxlength="90" value="${managePackEscape(isLocalV1Review && license.name === "Licence standard Sonara" ? "" : license.name)}" ${isLocalV1Review ? 'placeholder="Licence standard Sonara"' : "required"}>
           <small>Nom affiché à l’acheteur avant le paiement.</small>
         </label>
 
+        ${durationEnabled ? `<p class="manage-pack-license-notice">Les nouvelles durées s’appliquent aux futurs achats. Les licences déjà acquises gardent leurs conditions d’origine.</p>` : ""}
+        ${durationEnabled ? window.SonaraLicenseDuration.fields({packTerm:pack.localV1LicenseTerms?.pack,tracks:(pack.tracks||[]).map(t=>({...t,term:pack.localV1LicenseTerms?.tracks?.[t.id]||'inherit'})),saveButton:true}) : ""}
         <fieldset class="license-fieldset">
           <legend>Utilisations autorisées</legend>
           <p>Active uniquement les usages que l’acheteur obtient réellement.</p>
@@ -383,6 +461,13 @@ function renderManagePack(pack) {
           </div>
         </fieldset>
 
+          ${isLocalV1Review && ["", "audio"].includes(String(pack.contentType||"audio").toLowerCase()) ? `<fieldset class="license-fieldset" data-license-platforms>
+            <legend>Plateformes autorisées</legend>
+            <p>Les changements ne concernent que les futures licences.</p>
+            <div class="license-choice-grid">
+              ${managePackCheckboxGroup(MANAGE_PACK_LICENSE_PLATFORMS, Object.fromEntries(MANAGE_PACK_LICENSE_PLATFORMS.map(([key]) => [key, license.allowedPlatforms?.includes(key) ?? true])), "platform")}
+            </div>
+          </fieldset>` : ""}
         <fieldset class="license-fieldset license-fieldset-danger">
           <legend>Utilisations interdites</legend>
           <p>Ces protections empêchent la redistribution ou l’appropriation des sons.</p>
@@ -415,10 +500,12 @@ function renderManagePack(pack) {
           <textarea name="customTerms" maxlength="1600" placeholder="Précisions particulières visibles par l’acheteur" data-user-content>${managePackEscape(license.customTerms || "")}</textarea>
         </label>
 
+        ${durationEnabled ? '<details class="license-fieldset" data-licensed-channels><summary>Chaînes autorisées</summary><p role="status" data-channels-status></p><ul data-channels-list></ul><div data-channels-help hidden></div></details>' : ""}
         <footer class="license-save-bar">
           <div>
-            <strong>Mise à jour immédiate, sans nouvelle modération.</strong>
-            <small>Les anciens achats gardent leur version ; les futurs acheteurs voient la nouvelle.</small>
+            <strong data-license-review-state ${isLocalV1Review ? "data-i18n-whole-text" : ""}>${isLocalV1Review ? (pack.localV1LicenseReview?.status === "pending" ? "Licence personnalisée envoyée en modération." : "Les licences personnalisées sont soumises à modération.") : "Mise à jour immédiate, sans nouvelle modération."}</strong>
+            <small>${isLocalV1Review ? "La licence actuelle reste active pendant la modération." : "Les anciens achats gardent leur version ; les futurs acheteurs voient la nouvelle."}</small>
+            ${isLocalV1Review && !pack.localV1LicenseReview && pack.localV1LicenseReviewDecision?.status === "rejected" ? `<small data-user-content>${managePackEscape(pack.localV1LicenseReviewDecision.reason||"")}</small>` : ""}
           </div>
           <button class="license-save" type="submit">
             <i data-lucide="save"></i>
@@ -444,6 +531,17 @@ function renderManagePack(pack) {
   const form = managePackRoot.querySelector(".license-editor");
   updateManagePackLicensePreview(form, license.version);
   bindManagePackChoiceStates(form);
+  bindManagePackChannels(form.querySelector("[data-licensed-channels]"), pack.id);
+  form.querySelector('[data-save-license-duration]')?.addEventListener('click',async event=>{
+    const button=event.currentTarget,status=form.querySelector('[data-duration-save-status]');
+    button.disabled=true;
+    try {
+      const apiUrl=await managePackWaitForApi();
+      const response=await fetch(`${apiUrl}/api/creator/packs/${encodeURIComponent(pack.id)}/license-duration`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({accountId:managePackAccountId(),terms:window.SonaraLicenseDuration.read(form,pack.tracks||[])})});
+      const data=await managePackReadJson(response);if(!response.ok||!data.success)throw new Error(data.message||'Durée de licence invalide.');
+      pack.localV1LicenseTerms=data.terms;status.textContent='Durées enregistrées pour les prochains achats.';
+    } catch(error){status.textContent=error.message;}finally{button.disabled=false;window.SonaraI18n?.refresh?.();}
+  });
 
   const showPanel = id => {
     managePackRoot.querySelectorAll("[data-manage-panel-content]").forEach(panel => {
@@ -455,6 +553,9 @@ function renderManagePack(pack) {
     managePackRoot.querySelector(`[data-manage-panel-content="${id}"]`)?.scrollIntoView({behavior:"smooth",block:"start"});
   };
   managePackRoot.querySelectorAll("[data-manage-panel]").forEach(button => button.addEventListener("click", () => showPanel(button.dataset.managePanel)));
+  if (durationEnabled && managePackParams.get("panel") === "license") {
+    requestAnimationFrame(() => showPanel("license"));
+  }
   const editForm = managePackRoot.querySelector(".manage-pack-edit-form");
   const updateAudioRightsVisibility = () => {
     const hasNewAudio = [...editForm.querySelectorAll('input[type="file"][name^="trackAudio_"]')]
@@ -481,7 +582,8 @@ function renderManagePack(pack) {
       const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
       payload.append("tracksData", JSON.stringify(tracks.map((track,index)=>({
         id: track.id,
-        title: String(values.get(`trackTitle_${index}`) || "").trim()
+        title: String(values.get(`trackTitle_${index}`) || "").trim(),
+        ...window.SonaraListeningEditor.read(values, track, index)
       }))));
       const replacingAudio = tracks.some((_, index) => {
         const file = values.get(`trackAudio_${index}`);
@@ -508,6 +610,7 @@ function renderManagePack(pack) {
     } catch(error) {managePackToast(error.message,"error");}
     finally {button.disabled=false;}
   });
+  window.SonaraShareIcon?.apply(managePackRoot.querySelector("[data-manage-share]"));
   managePackRoot.querySelector("[data-manage-share]")?.addEventListener("click", async () => {
     const link = `${window.location.origin}/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}`;
     try {
@@ -595,7 +698,7 @@ function renderManagePack(pack) {
 
   managePackRoot.querySelector(".license-reset").addEventListener("click", () => {
     const next = managePackCloneLicense(MANAGE_PACK_DEFAULT_LICENSE);
-    form.licenseName.value = next.name;
+    form.licenseName.value = isLocalV1Review ? "" : next.name;
     form.creditRequired.checked = next.creditRequired;
     MANAGE_PACK_PERMISSIONS.forEach(([key]) => {
       form[`permission_${key}`].checked = next.permissions[key];
@@ -604,6 +707,10 @@ function renderManagePack(pack) {
     MANAGE_PACK_RESTRICTIONS.forEach(([key]) => {
       form[`restriction_${key}`].checked = next.restrictions[key];
       form[`restriction_${key}`].closest(".license-choice")?.classList.toggle("is-active", next.restrictions[key]);
+    });
+    form.querySelectorAll("[data-license-platforms] input").forEach(input => {
+      input.checked = true;
+      input.closest(".license-choice")?.classList.add("is-active");
     });
     form.customPermissions.value = "";
     form.customRestrictions.value = "";
@@ -614,6 +721,10 @@ function renderManagePack(pack) {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (isLocalV1Review) {
+      const issues = window.SonaraLocalLicenseValidation.issues(managePackFormLicense(form));
+      if (issues.length) { window.SonaraLocalLicenseValidation.show(form, issues, true); return; }
+    }
     const button = form.querySelector(".license-save");
     const initial = button.innerHTML;
 
@@ -635,16 +746,22 @@ function renderManagePack(pack) {
         }
       );
       const data = await managePackReadJson(response);
+      if (!response.ok && isLocalV1Review && data.code === "LICENSE_CONTRADICTION") {
+        window.SonaraLocalLicenseValidation.show(form, data.issues?.length ? data.issues : [{code:"INVALID"}], true); return;
+      }
       if (!response.ok) throw new Error(data.message || "Enregistrement impossible.");
 
-      const updatedLicense = managePackCloneLicense(data.pack?.license);
+      const updatedLicense = managePackCloneLicense((isLocalV1Review && data.pack?.localV1LicenseReview?.license) || data.pack?.license);
       form.dataset.licenseVersion = String(updatedLicense.version || form.dataset.licenseVersion || 1);
-      document.querySelectorAll(".manage-pack-meta span")[2].innerHTML = `<i data-lucide="shield-check"></i>Licence v${Number(updatedLicense.version || 1)}`;
+      document.querySelectorAll(".manage-pack-meta span")[2].innerHTML = `<i data-lucide="shield-check"></i>Licence v${Number(data.pack?.license?.version || updatedLicense.version || 1)}`;
+      const reviewState = form.querySelector("[data-license-review-state]");
+      if (isLocalV1Review && reviewState) reviewState.textContent = data.moderationRequired ? "Licence personnalisée envoyée en modération." : "Les licences personnalisées sont soumises à modération.";
       updateManagePackLicensePreview(form, updatedLicense.version);
-      managePackToast(data.message || "Licence enregistrée.");
+      const message = data.message || "Licence enregistrée.";
+      managePackToast(message, "success", isLocalV1Review);
 
     } catch (error) {
-      managePackToast(error.message, "error");
+      managePackToast(error.message, "error", isLocalV1Review);
     } finally {
       if (button.isConnected) {
         button.disabled = false;
@@ -684,7 +801,7 @@ async function initializeManagePack() {
     if (!pack) throw new Error("Ce pack n’existe pas ou ne vous appartient pas.");
 
     await window.SonaraLoadingExperience?.waitMinimum?.(managePackLoadingStartedAt, MANAGE_PACK_MIN_LOADING_TIME);
-    renderManagePack(pack);
+    renderManagePack({...pack,localV1LicenseReviewEnabled:data.commercialState?.environment === "local" && data.commercialState?.mode === "COMMERCIAL"});
   } catch (error) {
     managePackRoot.innerHTML = `
       <section class="manage-pack-error">

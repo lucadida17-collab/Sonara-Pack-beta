@@ -1,3 +1,9 @@
+# Guides publics et documentation interne
+/guides/stripe-artistes /index.html 404!
+/app/pages/guides/stripe-artistes.html /index.html 404!
+/project-docs /index.html 404!
+/project-docs/* /index.html 404!
+
 # SONARA — pages de présentation publiques pour humains et assistants IA
 /discover                            /discover.html 200
 /discover-en                         /discover-en.html 200

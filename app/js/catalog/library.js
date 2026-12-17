@@ -160,7 +160,10 @@ function libraryAudioAttributes(track) {
   const fallback = libraryFullTicket(track);
   const edge = fallback && libraryEdgeUrl(track);
   const source = edge || getFilePath(track.audioName || track.audio);
-  return `src="${escapeLibraryHtml(source)}" data-sonara-full-fallback="${escapeLibraryHtml(fallback)}"`;
+  const start = Number(track.listeningStart);
+  const end = Number(track.listeningEnd);
+  const bounds = fallback && (start > 0 || end > 0) ? ` data-listening-start="${start > 0 && Number.isFinite(start) ? start : 0}" data-listening-end="${end > 0 && Number.isFinite(end) ? end : ""}"` : "";
+  return `src="${escapeLibraryHtml(source)}" data-sonara-full-fallback="${escapeLibraryHtml(fallback)}"${bounds}`;
 }
 
 // A full-file ticket expires after 20 minutes. Safari's <audio> element
@@ -286,6 +289,35 @@ async function recoverLibraryAudioFailure(audio, error) {
   }
 }
 
+function libraryListeningWindow(audio) {
+  const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Infinity;
+  const start = Number(audio.dataset.listeningStart) || 0;
+  const end = Math.min(total, Number(audio.dataset.listeningEnd) || total);
+  return start >= 0 && start < end ? { start, end } : { start: 0, end: total };
+}
+function libraryElapsed(audio) {
+  return Math.max(0, audio.currentTime - libraryListeningWindow(audio).start);
+}
+function libraryDuration(audio) {
+  const { start, end } = libraryListeningWindow(audio);
+  return end - start;
+}
+for (const event of ["play", "loadedmetadata", "seeking", "timeupdate"]) {
+  document.addEventListener(event, ({ target: audio }) => {
+    if (!(audio instanceof HTMLAudioElement) || !audio.hasAttribute("data-listening-start")) return;
+    const { start, end } = libraryListeningWindow(audio);
+    if (audio.currentTime < start || (event === "play" && audio.currentTime >= end)) {
+      audio.currentTime = start;
+    } else if (event === "seeking" && audio.currentTime > end) {
+      audio.currentTime = end;
+    } else if (event === "timeupdate" && !audio.paused && audio.currentTime >= end && end < audio.duration) {
+      audio.pause();
+      audio.currentTime = end;
+      audio.dispatchEvent(new Event("ended"));
+    }
+  }, true);
+}
+
 function startLibraryAudio(audio) {
   if (!audio) return;
   if (!canPlayLibraryAudioInForeground()) {
@@ -351,6 +383,10 @@ function startLibraryAudio(audio) {
     if (!fresh && audio.dataset.sonaraFullFallback) audio.src = audio.dataset.sonaraFullFallback;
   }
   try {
+    if (audio.hasAttribute('data-listening-start')) {
+      const {start,end} = libraryListeningWindow(audio);
+      if (audio.currentTime < start || audio.currentTime >= end) audio.currentTime = start;
+    }
     const result = audio.play();
     libraryPlayPending.set(audio, intent);
     Promise.resolve(result).catch(error => {
@@ -754,6 +790,948 @@ function getLibraryAccountIdentifier(profile) {
     );
 }
 
+let libraryLicenseDurations = new Map();
+let libraryTracksByPack = new Map();
+const libraryLicenseKey=(packId,trackId=null)=>JSON.stringify([String(packId),String(trackId||'')]);
+function libraryDurationMarkup(packId,trackId=null){return window.SonaraLicenseDuration?.renewal(packId,trackId,libraryLicenseDurations.get(libraryLicenseKey(packId,trackId)))||'';}
+function libraryHasDuration(packId, trackId=null) {
+    return ['active','expired','perpetual'].includes(libraryLicenseDurations.get(libraryLicenseKey(packId,trackId))?.status);
+}
+function libraryLicenseCell(packId,trackId) {
+    const state=libraryLicenseDurations.get(libraryLicenseKey(packId,trackId));
+    const markup=libraryDurationMarkup(packId,trackId);
+    const certificate = state?.status ? libraryCertificateLink(packId, "track") : "";
+    return `<div class="library-track-license" data-license-state="${libraryHasDuration(packId,trackId)?state.status:'unknown'}">${markup||'<span aria-hidden="true">—</span>'}${certificate}</div>`;
+}
+function mountLibraryPackLicense(packId) {
+    const markup=libraryDurationMarkup(packId);
+    if (!markup) return;
+    const state=libraryLicenseDurations.get(libraryLicenseKey(packId));
+    content.querySelectorAll('[data-sonara-stats-panel]').forEach(panel=>{
+        panel.classList.add('library-pack-license-panel');
+        panel.insertAdjacentHTML('beforeend', `<div class="library-pack-license" data-license-state="${state.status}"><span class="library-license-label" data-i18n-whole-text>Licence</span>${markup}</div>`);
+    });
+}
+function libraryRenewalAction(packId,trackId=null){
+    return window.SonaraLicenseDuration?.renewalAction(packId,trackId,libraryLicenseDurations.get(libraryLicenseKey(packId,trackId)));
+}
+function applyLibraryRenewalActions(packId=null){
+    const buttons=packId===null?content.querySelectorAll('.js-download-track'):content.querySelectorAll('.js-download-pack,.js-download-pack-desktop');
+    buttons.forEach(btn=>{
+        const row=btn.closest('[data-pack-id][data-track-id]');
+        const id=packId??row?.dataset.packId, trackId=packId===null?row?.dataset.trackId:null;
+        const action=libraryRenewalAction(id,trackId);
+        if(!action)return;
+        btn.classList.add('library-renewal-action');btn.textContent=action.label;btn.removeAttribute('title');btn.setAttribute('data-i18n-whole-text','');delete btn.dataset.download;delete btn.dataset.telechargementUrl;
+        if(!action.available){btn.disabled=true;btn.classList.add('library-renewal-unavailable');}
+        else btn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();location.href=action.href;});
+    });
+}
+function libraryCertificateLink(packId, source) {
+    return `<button type="button" class="library-verify-link" data-library-certificates-for="${escapeLibraryHtml(packId)}" data-history-source="${source}">Certificats du pack</button>`;
+}
+
+
+function libraryUnavailableHistory(trackScope){
+    const entries=[...libraryLicenseDurations.values()].filter(x=>Boolean(x.trackId)===trackScope&&x.catalogueAvailable===false&&!packs.some(p=>String(p.id)===String(x.packId)&&(!x.trackId||(p.tracks||[]).some(t=>String(t.id)===String(x.trackId)))));
+    if(!entries.length)return '';
+    return `<section class="library-unavailable-history">${entries.map(x=>`<div class="library-unavailable-item"><div><strong data-user-content>${escapeLibraryHtml(x.title||x.trackId||x.packId)}</strong>${libraryDurationMarkup(x.packId,x.trackId)}${libraryCertificateLink(x.packId, trackScope ? "track" : "pack")}</div><span class="library-renewal-unavailable" data-i18n-whole-text>${x.trackId?'Impossible de renouveler : track indisponible':'Impossible de renouveler : pack indisponible'}</span></div>`).join('')}</section>`;
+}
+async function refreshLibraryLicenseDurations(){
+  libraryLicenseDurations=new Map();
+  libraryTracksByPack=new Map();
+  const state=await window.SonaraCommercial?.ready?.();
+  const localV1 = Boolean(window.SonaraLicenseDuration?.localMode(state));
+  document.body.classList.toggle("library-local-v1", localV1);
+  if (!localV1) return;
+  try {
+      const data = await fetchLibraryJson(API_URL + "/api/account/license-durations", {headers:{Accept:"application/json"}});
+      if (!data.enabled) return;
+      for (const item of data.items || []) {
+          libraryLicenseDurations.set(libraryLicenseKey(item.packId,item.trackId), item);
+          if (!item.trackId) continue;
+          const packId = String(item.packId);
+          if (!libraryTracksByPack.has(packId)) libraryTracksByPack.set(packId, []);
+          libraryTracksByPack.get(packId).push(item);
+      }
+  }
+  catch(error){console.warn('Statut de durée LOCAL indisponible :',error.message);}
+}
+
+const libraryVerifyDate = value => {
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp)
+        ? new Intl.DateTimeFormat("fr-FR", {dateStyle: "long"}).format(timestamp)
+        : "";
+};
+
+function libraryLicenseDateLabel(state, subject = "Licence") {
+    if (!state) return "";
+    const date = libraryVerifyDate(state.expiresAt);
+    if (state.status === "perpetual") return subject + " illimitée";
+    if (state.status === "active" && date) return subject + " active jusqu’au " + date;
+    if (state.status === "expired") return date ? subject + " expirée le " + date : subject + " expirée";
+    return "";
+}
+
+function libraryPackExpiryMarkup(packId) {
+    const label = libraryLicenseDateLabel(libraryLicenseDurations.get(libraryLicenseKey(packId)));
+    if (label) return '<span class="library-verify-expiry">' + escapeLibraryHtml(label) + '</span>';
+    const tracks = [...(libraryTracksByPack.get(String(packId)) || [])];
+    if (!tracks.length) return "";
+    const next = tracks.filter(state => state.status === "active" && libraryVerifyDate(state.expiresAt))
+        .sort((a,b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt))[0];
+    const short = tracks.length === 1 ? libraryLicenseDateLabel(tracks[0], "Licence du morceau")
+        : next ? "Prochaine échéance d’un morceau : " + libraryVerifyDate(next.expiresAt)
+        : tracks.every(state => state.status === "perpetual") ? "Licences des morceaux sans expiration"
+        : tracks.every(state => state.status === "expired") ? "Licences des morceaux expirées"
+        : "Durée selon le morceau";
+    return short ? '<span class="library-verify-expiry">' + escapeLibraryHtml(short) + '</span>' : "";
+}
+
+function packCertificatePanel() {
+    return '<details class="library-verify" data-library-pack-verify>' +
+        '<summary>Certificats de licence</summary>' +
+        '<p class="library-verify-status" role="status" aria-live="polite"></p>' +
+        '<ul class="library-verify-list"></ul></details>' +
+        '<details class="library-verify library-channels-panel" data-library-pack-channels>' +
+        '<summary>Sonara Channel Link</summary>' +
+        '<div class="library-channels-help"></div>' +
+        '<details class="library-verify-mention library-channels-fold">' +
+        '<summary>Chaînes associées</summary>' +
+        '<p class="library-verify-status" role="status"></p>' +
+        '<div class="library-channels-groups"></div></details></details>';
+}
+
+
+const LIBRARY_VERIFY_PERMISSION_TEXT = Object.freeze({
+    personalProjects: "Projets personnels",
+    commercialProjects: "Projets commerciaux",
+    monetization: "Monétisation",
+    socialMedia: "Réseaux sociaux",
+    videoFilm: "Vidéos et films",
+    advertising: "Publicités",
+    gamesApps: "Jeux et applications",
+    podcasts: "Podcasts",
+    liveStreaming: "Diffusion en direct",
+    clientWork: "Travail client",
+    soundEditing: "Retouche du son",
+    unlimitedProjects: "Nombre de projets illimité"
+});
+const LIBRARY_VERIFY_RESTRICTION_TEXT = Object.freeze({
+    standaloneResale: "Revente du son seul",
+    redistribution: "Partage ou redistribution des fichiers",
+    musicPlatformUpload: "Mise en ligne du son seul sur une plateforme musicale",
+    contentIdRegistration: "Enregistrement dans Content ID",
+    sublicensing: "Sous-licence",
+    misleadingOwnership: "Revendication de propriété à tort"
+});
+
+function libraryLicensePlatformsText(rights) {
+    if (!Array.isArray(rights?.allowedPlatforms)) return "";
+    const labels = {youtube:"YouTube",tiktok:"TikTok",instagram:"Instagram",twitch:"Twitch"};
+    const allowed = rights.allowedPlatforms.filter(key => Object.hasOwn(labels, key)).map(key => labels[key]);
+    return "Plateformes autorisées parmi YouTube, TikTok, Instagram et Twitch : " + (allowed.join(", ") || "aucune") + ".";
+}
+
+function libraryArchivedRights(item, historical) {
+    const details = document.createElement("details");
+    details.className = "library-verify-rights";
+    const summary = document.createElement("summary");
+    summary.textContent = historical ? "Droits de cette période" : "Droits acquis";
+    details.append(summary);
+
+    const body = document.createElement("div");
+    body.className = "library-verify-rights-body";
+    details.append(body);
+
+    function paragraph(text, parent = body) {
+        const node = document.createElement("p");
+        node.textContent = text;
+        parent.append(node);
+        return node;
+    }
+
+    const rights = item.rights;
+    if (!rights) {
+        paragraph(item.status === "legacy"
+            ? "Le droit historique est enregistré, mais les conditions détaillées de l’époque ne sont pas archivées."
+            : "Les conditions archivées de cette acquisition ne sont pas disponibles.");
+        return details;
+    }
+
+    const version = Number.isInteger(item.licenseVersion) && item.licenseVersion > 0
+        ? " · version " + item.licenseVersion : "";
+    const name = paragraph((rights.name || "Licence archivée") + version);
+    name.className = "library-verify-rights-name";
+
+    const facts = [];
+    if (rights.territory === "worldwide") facts.push("Monde entier");
+    if (rights.exclusive === false) facts.push("Non exclusive");
+    if (rights.transferable === false) facts.push("Non transférable");
+    if (rights.creditRequired === true) facts.push("Crédit obligatoire");
+    if (rights.creditRequired === false) facts.push("Crédit non obligatoire");
+    if (facts.length) paragraph(facts.join(" · "));
+    const platforms = libraryLicensePlatformsText(rights);
+    if (platforms) paragraph(platforms);
+
+    const translate = (keys, labels) => Array.isArray(keys)
+        ? keys.filter(key => Object.hasOwn(labels, key)).map(key => labels[key]) : [];
+    const custom = values => Array.isArray(values) ? values.filter(value => typeof value === "string") : [];
+
+    const groups = document.createElement("div");
+    groups.className = "library-verify-rights-groups";
+    function group(title, values, empty) {
+        const section = document.createElement("section");
+        const heading = document.createElement("h4");
+        heading.textContent = title;
+        section.append(heading);
+        if (!values.length) {
+            paragraph(empty, section);
+        } else {
+            const list = document.createElement("ul");
+            for (const value of values) {
+                const entry = document.createElement("li");
+                entry.textContent = value;
+                list.append(entry);
+            }
+            section.append(list);
+        }
+        groups.append(section);
+    }
+    group("Usages autorisés", [...translate(rights.permissions, LIBRARY_VERIFY_PERMISSION_TEXT),
+        ...custom(rights.customPermissions)], "Aucun usage autorisé n’est indiqué dans cet instantané.");
+    group("Restrictions", [...translate(rights.restrictions, LIBRARY_VERIFY_RESTRICTION_TEXT),
+        ...custom(rights.customRestrictions)], "Aucune restriction n’est indiquée dans cet instantané.");
+    body.append(groups);
+    if (rights.customTerms) {
+        const heading = document.createElement("h4");
+        heading.textContent = "Conditions particulières";
+        body.append(heading);
+        paragraph(rights.customTerms).className = "library-verify-rights-clauses";
+    }
+    if (item.term && item.term !== "perpetual" && item.expiresAt) {
+        paragraph("Les vidéos publiées légalement pendant la période autorisée restent couvertes selon cette licence. Toute nouvelle utilisation après l’échéance nécessite un renouvellement.");
+    }
+    return details;
+}
+
+
+function libraryProofLicense(item) {
+    const rights = item.rights;
+    if (!rights) return null;
+    const permissions = { ...LIBRARY_VERIFY_PERMISSION_TEXT, liveStreaming: "Live et streaming",
+        soundEditing: "Modification dans un DAW", unlimitedProjects: "Projets illimités" };
+    const restrictions = { ...LIBRARY_VERIFY_RESTRICTION_TEXT, standaloneResale: "Revente isolée",
+        redistribution: "Partage ou redistribution", musicPlatformUpload: "Upload musical autonome",
+        contentIdRegistration: "Enregistrement Content ID", misleadingOwnership: "Fausse propriété" };
+    const translate = (keys, labels) => keys.filter(key => Object.hasOwn(labels, key)).map(key => labels[key]);
+    const term = window.SonaraLicenseDuration?.labels?.[item.term];
+    const facts = [item.scope === "track" ? "Portée : morceau acheté" : "Portée : pack complet"];
+    if (term) facts.push("Durée des droits d’utilisation : " + term);
+    else if (item.status === "legacy") facts.push("Durée non confirmée pour cette ancienne acquisition");
+    if (rights.territory === "worldwide") facts.push("Territoire : monde entier");
+    const platforms = libraryLicensePlatformsText(rights);
+    if (platforms) facts.push(platforms);
+    if (typeof rights.exclusive === "boolean") facts.push(rights.exclusive ? "Licence exclusive" : "Licence non exclusive");
+    if (typeof rights.transferable === "boolean") facts.push(rights.transferable ? "Licence transférable" : "Licence non transférable");
+    if (typeof rights.creditRequired === "boolean") facts.push(rights.creditRequired ? "Crédit obligatoire" + (item.artistName ? " : " + item.artistName : "") : "Crédit non obligatoire");
+    return {
+        name: rights.name || "Licence archivée",
+        version: item.licenseVersion,
+        facts,
+        rule: item.status !== "legacy" && item.term !== "perpetual" && term ? window.SonaraLicenseDuration?.ruleText : "",
+        permissions: [...translate(rights.permissions, permissions), ...rights.customPermissions],
+        restrictions: [...translate(rights.restrictions, restrictions), ...rights.customRestrictions],
+        customTerms: rights.customTerms
+    };
+}
+
+function libraryLicenseMention(item, packTitle, publicArtist) {
+    const code = typeof item?.verificationCode === "string" ? item.verificationCode : "";
+    if (!/^SV1(?:-[0-9A-HJKMNP-TV-Z]{5}){4}$/.test(code)) return null;
+
+    const inlineText = value => typeof value === "string"
+        ? value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/gu, " ").trim()
+        : "";
+    const pack = inlineText(item.packTitle) || inlineText(packTitle);
+    const track = inlineText(item.trackTitle);
+    const publicName = inlineText(item.artistName || publicArtist);
+    const artist = publicName.includes("@") || /^https?:\/\//i.test(publicName) ? "" : publicName;
+    const creditMissing = !artist && item.rights?.creditRequired === true;
+
+    const title = item.scope === "track"
+        ? "Morceau : « " + (track || "[titre à compléter]") + " »" + (pack ? " (pack « " + pack + " »)" : "")
+        : "Pack musical : « " + (pack || "[titre à compléter]") + " »";
+    const credit = artist ? "Artiste : " + artist : creditMissing ? "Artiste : [nom à compléter]" : "";
+    return {
+        text: [title, credit, "Licence Sonara Pack · Code Sonara Verify : " + code].filter(Boolean).join("\n"),
+        proofText: [title, credit, "Licence : Sonara Pack", "Code de vérification : " + code].filter(Boolean).join("\n"),
+        incomplete: creditMissing || (item.scope === "track" ? !track : !pack)
+    };
+}
+
+function libraryMentionControls(item, packTitle, publicArtist) {
+    const mention = libraryLicenseMention(item, packTitle, publicArtist);
+    if (!mention) return null;
+
+    const block = document.createElement("section");
+    block.className = "library-verify-mention";
+    const title = document.createElement("h4");
+    title.textContent = "Mention légale";
+    const textarea = document.createElement("textarea");
+    textarea.readOnly = true;
+    textarea.rows = 3;
+    textarea.setAttribute("aria-label", "Mention légale à copier");
+    textarea.setAttribute("data-user-content", "");
+    const verifyUrl = new URL("/app/pages/catalog/license-verify.html", window.location.origin).href;
+    textarea.value = mention.text + "\n" + verifyUrl;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Copier la mention légale";
+    const feedback = document.createElement("span");
+    feedback.setAttribute("role", "status");
+    button.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(textarea.value);
+            feedback.textContent = "Mention légale copiée.";
+        } catch {
+            textarea.focus({ preventScroll: true });
+            textarea.select();
+            feedback.textContent = "Copie automatique indisponible. Copie le texte sélectionné.";
+        }
+    });
+    block.append(title, textarea);
+
+    if (mention.incomplete || item.status === "expired" || item.rights?.customTerms) {
+        const note = document.createElement("p");
+        note.textContent = [
+            mention.incomplete ? "Complète les éléments entre crochets avant de publier." : "",
+            item.status === "expired" ? "Cette mention est destinée aux publications déjà couvertes, pas à un nouvel usage après l’échéance." : "",
+            item.rights?.customTerms ? "Vérifie aussi les conditions particulières dans Droits acquis." : ""
+        ].filter(Boolean).join(" ");
+        block.append(note);
+    }
+    const actions = document.createElement("div");
+    actions.className = "library-verify-mention-actions";
+    const link = document.createElement("a");
+    link.className = "library-verify-public-link";
+    link.href = verifyUrl;
+    link.referrerPolicy = "no-referrer";
+    link.textContent = "Vérifier cette licence";
+    const downloads = libraryProofDownloadControls(item, packTitle, publicArtist);
+    actions.append(button, link, downloads, feedback);
+    block.append(actions);
+    return block;
+}
+
+function libraryProofDownloadControls(item, packTitle, publicArtist, collapsed = false) {
+    const downloads = document.createElement(collapsed ? "details" : "div");
+    downloads.className = "library-proof-downloads" + (collapsed ? " library-proof-in-help" : "");
+    const downloadLabel = document.createElement(collapsed ? "summary" : "strong");
+    downloadLabel.textContent = "Télécharger le justificatif PDF";
+    const formats = document.createElement("div");
+    formats.className = "library-proof-formats";
+    const proofButtons = [
+        ["color", "Couleurs Sonara Pack"],
+        ["print", "Noir et blanc · économie d’encre"]
+    ].map(([format, label]) => {
+        const proof = document.createElement("button");
+        proof.type = "button";
+        proof.textContent = label;
+        proof.addEventListener("click", () => downloadProof(format));
+        formats.append(proof);
+        return proof;
+    });
+    const hint = document.createElement("p");
+    hint.className = "library-proof-download-hint";
+    hint.textContent = "Le PDF est téléchargé sur ton appareil. Rien ne s’imprime automatiquement.";
+    const feedback = document.createElement("span");
+    feedback.setAttribute("role", "status");
+    downloads.append(downloadLabel, hint, formats, feedback);
+    let exporting = false;
+    async function downloadProof(format) {
+        if (exporting) return;
+        exporting = true;
+        proofButtons.forEach(proof => proof.disabled = true);
+        feedback.textContent = "Préparation du justificatif…";
+        try {
+            const formatDate = value => {
+                const time = Date.parse(value);
+                return Number.isFinite(time)
+                    ? new Intl.DateTimeFormat("fr-FR", {dateStyle:"long", timeStyle:"short"}).format(time)
+                    : "";
+            };
+            const exported = await window.SonaraLicenseProof.create(item, {
+                packTitle,
+                status: item.status === "legacy"
+                    ? (item.term === "perpetual" ? "Licence illimitée" : "Licence vérifiée")
+                    : libraryLicenseDateLabel(item),
+                artistName: item.artistName || publicArtist,
+                purchase: formatDate(item.paidAt),
+                firstDownload: formatDate(item.firstDownloadedAt),
+                license: libraryProofLicense(item)
+            }, format);
+            const href = URL.createObjectURL(exported.blob);
+            try {
+                const download = document.createElement("a");
+                download.href = href;
+                download.download = exported.filename;
+                document.body.append(download);
+                try { download.click(); } finally { download.remove(); }
+            } finally {
+                window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+            }
+            feedback.textContent = "Justificatif PDF prêt.";
+        } catch {
+            feedback.textContent = "Le justificatif n’a pas pu être préparé. Réessaie.";
+        } finally {
+            exporting = false;
+            proofButtons.forEach(proof => proof.disabled = false);
+        }
+    }
+    return downloads;
+}
+
+const libraryChannelVerificationKey = "sonara.channelVerification";
+const libraryChannelVerificationApi = () => API_URL + "/api/account/channel-verification/";
+
+function postLibraryChannelVerification(action, data) {
+    return fetchLibraryJson(libraryChannelVerificationApi() + action, {
+        method: "POST",
+        credentials: "include",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+    });
+}
+
+async function startLibraryChannelVerification(reference, channel) {
+    if (!window.crypto?.subtle) throw new Error("Ouvre la bibliothèque sur une connexion sécurisée pour vérifier ta chaîne.");
+    const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    const verifier = hex(window.crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = hex(new Uint8Array(await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+    const result = await postLibraryChannelVerification("start", { reference, platform: channel.platform, url: channel.url, challenge });
+    const target = new URL(result.authorizationUrl);
+    const hosts = { youtube: "accounts.google.com", tiktok: "www.tiktok.com", instagram: "www.instagram.com", twitch: "id.twitch.tv" };
+    if (!/^[0-9a-f]{64}$/.test(result.state) || target.protocol !== "https:" || target.host !== hosts[channel.platform] || target.username || target.password)
+        throw new Error("Impossible d’ouvrir la vérification.");
+    sessionStorage.setItem(libraryChannelVerificationKey, JSON.stringify({ state: result.state, verifier }));
+    window.location.assign(target.href);
+}
+
+async function finishLibraryChannelVerification() {
+    const current = new URL(window.location.href);
+    const state = current.searchParams.get("channelVerification");
+    if (!state) return;
+    current.searchParams.delete("channelVerification");
+    window.history.replaceState(window.history.state, "", current.href);
+    const feedback = document.createElement("p");
+    feedback.className = "library-channel-return";
+    feedback.setAttribute("role", "status");
+    feedback.textContent = "Vérification en cours…";
+    content.before(feedback);
+    try {
+        const flow = JSON.parse(sessionStorage.getItem(libraryChannelVerificationKey) || "null");
+        if (!flow || flow.state !== state)
+            throw new Error("Reprends la vérification depuis le certificat de licence.");
+        sessionStorage.removeItem(libraryChannelVerificationKey);
+        const result = await postLibraryChannelVerification("finish", { state, verifier: flow.verifier });
+        if (!result.verified) throw new Error("La chaîne n’a pas été vérifiée.");
+        feedback.textContent = "Chaîne vérifiée. Retrouve son statut dans le certificat de licence.";
+    } catch (error) {
+        feedback.textContent = error.name === "AbortError" ? "La vérification prend trop de temps. Ouvre ton certificat pour consulter le statut." : error.message;
+    }
+}
+
+
+function libraryChannelControls(item, groupTitle = "") {
+    if (!Array.isArray(item.channels) || !item.reference) return null;
+    const block = document.createElement("section");
+    block.className = "library-channel-link";
+    const title = document.createElement("h4");
+    title.textContent = groupTitle;
+    const description = document.createElement("p");
+    description.textContent = "Les chaînes restent privées tant que tu ne les partages pas. Si tu partages une chaîne, l’artiste du pack et les personnes qui ont ton code de vérification pourront voir son lien. Tu peux la rendre privée à tout moment sans la dissocier.";
+    const channels = document.createElement("ul");
+    channels.className = "library-channel-list";
+    const labels = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram", twitch: "Twitch" };
+    const feedback = document.createElement("p");
+    feedback.setAttribute("role", "status");
+    function announce(text, quiet = false) {
+        feedback.classList.toggle("library-channel-quiet", quiet);
+        feedback.textContent = text;
+    }
+    let busy = false;
+    function render(items) {
+        channels.replaceChildren(...items.filter(channel => Object.hasOwn(labels, channel.platform)).map(channel => {
+            const row = document.createElement("li");
+            const name = document.createElement("strong");
+            name.textContent = labels[channel.platform] + (channel.status === "verified" ? " · Vérifiée" : " · Déclarée, non vérifiée");
+            const url = document.createElement("span");
+            url.textContent = channel.url;
+            const status = document.createElement("span");
+            status.className = "library-channel-badge";
+            status.textContent = name.textContent.slice(labels[channel.platform].length + 3);
+            name.textContent = labels[channel.platform];
+            const badges = document.createElement("div");
+            badges.className = "library-channel-badges";
+            badges.append(status);
+            if (channel.status === "verified") {
+                const access = document.createElement("span");
+                access.className = "library-channel-badge";
+                access.dataset.visibility = channel.shared ? "shared" : "private";
+                access.textContent = channel.shared ? "Chaîne partagée" : "Chaîne privée";
+                badges.append(access);
+            }
+            const actions = document.createElement("div");
+            actions.className = "library-channel-actions";
+            row.append(name, url, badges, actions);
+            if (channel.status !== "verified" && item.status !== "expired") {
+                const verify = document.createElement("button");
+                verify.type = "button";
+                verify.className = "library-channel-verify";
+                verify.textContent = "Vérifier la chaîne";
+                verify.setAttribute("aria-label", "Vérifier la chaîne " + labels[channel.platform] + " " + channel.url);
+                verify.addEventListener("click", async () => {
+                    verify.disabled = true;
+                    announce("Ouverture de la vérification…");
+                    try { await startLibraryChannelVerification(item.reference, channel); }
+                    catch (error) {
+                        announce(error.name === "AbortError" ? "Le serveur met trop de temps à répondre. Réessaie." : error.message);
+                        verify.disabled = false;
+                    }
+                });
+                actions.append(verify);
+            }
+            if (channel.linkId && channel.status === "verified" && (item.status !== "expired" || channel.shared)) {
+                const visibility = document.createElement("button");
+                visibility.type = "button";
+                visibility.className = "library-channel-verify";
+                visibility.textContent = channel.shared ? "Rendre privée" : "Afficher sur Sonara Verify";
+                visibility.addEventListener("click", async () => {
+                    if (busy) return;
+                    busy = visibility.disabled = true;
+                    try {
+                        const result = await fetchLibraryJson(API_URL + "/api/account/license-channels/" + encodeURIComponent(item.reference), {
+                            method: "POST",
+                            headers: { Accept: "application/json", "Content-Type": "application/json" },
+                            body: JSON.stringify({ action: "visibility", linkId: channel.linkId, shared: !channel.shared })
+                        });
+                        if (!result.success || !Array.isArray(result.channels)) throw new Error("Impossible de modifier la visibilité.");
+                        render(result.channels);
+                        announce(channel.shared ? "Chaîne de nouveau privée." : "Chaîne visible sur Sonara Verify et par l’artiste du pack.", true);
+                    } catch (error) {
+                        announce(error.name === "AbortError" ? "Le serveur met trop de temps à répondre. Réessaie." : error.message);
+                    } finally {
+                        busy = visibility.disabled = false;
+                    }
+                });
+                actions.append(visibility);
+            }
+            if (channel.linkId) {
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "library-channel-verify";
+                remove.textContent = "Retirer la chaîne";
+                remove.setAttribute("aria-label", "Retirer la chaîne " + channel.url);
+                remove.addEventListener("click", async () => {
+                    if (busy || !window.confirm("Retirer cette chaîne de cette licence ? Le retrait est enregistré dans l’historique.")) return;
+                    busy = remove.disabled = true;
+                    announce("Retrait en cours…");
+                    try {
+                        const result = await fetchLibraryJson(API_URL + "/api/account/license-channels/" + encodeURIComponent(item.reference), {
+                            method: "POST",
+                            headers: { Accept: "application/json", "Content-Type": "application/json" },
+                            body: JSON.stringify({ remove: true, linkId: channel.linkId })
+                        });
+                        if (!result.success || !Array.isArray(result.channels)) throw new Error("Impossible de retirer la chaîne.");
+                        render(result.channels);
+                        announce("Chaîne retirée de cette licence.");
+                    } catch (error) {
+                        announce(error.name === "AbortError" ? "Le serveur met trop de temps à répondre. Réessaie." : error.message);
+                    } finally {
+                        busy = remove.disabled = false;
+                    }
+                });
+                actions.append(remove);
+            }
+            return row;
+        }));
+        channels.hidden = !channels.children.length;
+    }
+    if (groupTitle) block.append(title);
+    block.append(description);
+    render(item.channels);
+    if (item.status === "expired") {
+        const expired = document.createElement("p");
+        expired.textContent = "Renouvelle la licence pour pouvoir associer une chaîne.";
+        block.append(expired, channels, feedback);
+        return block;
+    }
+    const form = document.createElement("form");
+    const platformLabel = document.createElement("label");
+    platformLabel.textContent = "Plateforme";
+    const platform = document.createElement("select");
+    for (const [value, name] of Object.entries(labels)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = name;
+        platform.append(option);
+    }
+    platformLabel.append(platform);
+    const urlLabel = document.createElement("label");
+    urlLabel.textContent = "Lien du profil";
+    const input = document.createElement("input");
+    input.type = "url";
+    const profileExamples = {
+        youtube: "https://www.youtube.com/@ta-chaine",
+        tiktok: "https://www.tiktok.com/@ton-profil",
+        instagram: "https://www.instagram.com/ton-profil",
+        twitch: "https://www.twitch.tv/ta-chaine"
+    };
+    const updateProfileExample = () => { input.placeholder = profileExamples[platform.value] || "Colle le lien de ta chaîne"; };
+    updateProfileExample();
+    input.inputMode = "url";
+    input.autocapitalize = "none";
+    input.spellcheck = false;
+    input.maxLength = 512;
+    input.required = true;
+    urlLabel.append(input);
+    const associate = document.createElement("button");
+    associate.type = "submit";
+    associate.textContent = "Associer la chaîne";
+    const preview = document.createElement("div");
+    preview.className = "library-channel-preview";
+    preview.hidden = true;
+    const previewLabel = document.createElement("span");
+    previewLabel.textContent = "Lien à confirmer";
+    const previewUrl = document.createElement("span");
+    previewUrl.className = "library-channel-preview-url";
+    const validate = document.createElement("button");
+    validate.type = "submit";
+    validate.textContent = "Valider";
+    validate.setAttribute("aria-label", "Valider l’association de la chaîne");
+    preview.append(previewLabel, previewUrl, validate);
+    let pendingChannel = null;
+    let revision = 0;
+    function clearPreview() {
+        revision++;
+        pendingChannel = null;
+        preview.hidden = true;
+        previewUrl.textContent = "";
+        announce("");
+    }
+    input.addEventListener("input", clearPreview);
+    platform.addEventListener("change", () => {
+        updateProfileExample();
+        clearPreview();
+    });
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (busy) return;
+        const confirming = event.submitter === validate;
+        if (confirming && !pendingChannel) return;
+        if (!confirming) clearPreview();
+        const currentRevision = revision;
+        const channel = confirming ? pendingChannel : { platform: platform.value, url: input.value.trim() };
+        busy = associate.disabled = validate.disabled = true;
+        announce(confirming ? "Association en cours…" : "Contrôle du lien…");
+        try {
+            const result = await fetchLibraryJson(API_URL + "/api/account/license-channels/" + encodeURIComponent(item.reference), {
+                method: "POST",
+                headers: { Accept: "application/json", "Content-Type": "application/json" },
+                body: JSON.stringify(confirming ? channel : { ...channel, preview: true })
+            });
+            if (confirming) {
+                if (!result.success || !Array.isArray(result.channels)) throw new Error("Impossible d’associer la chaîne.");
+                render(result.channels);
+                if (revision === currentRevision) {
+                    input.value = "";
+                    clearPreview();
+                }
+                announce(result.created ? "Chaîne déclarée, non vérifiée." : "Cette chaîne est déjà associée à cette licence.");
+            } else if (revision === currentRevision) {
+                if (!result.success || result.channel?.platform !== channel.platform || typeof result.channel.url !== "string")
+                    throw new Error("Impossible de préparer ce lien.");
+                pendingChannel = { platform: result.channel.platform, url: result.channel.url };
+                previewUrl.textContent = pendingChannel.url;
+                preview.hidden = false;
+                announce("Lien prêt à confirmer.");
+                validate.focus();
+            }
+        } catch (error) {
+            if (confirming || revision === currentRevision)
+                announce(error.name === "AbortError" ? "Le serveur met trop de temps à répondre. Réessaie." : error.message);
+        } finally {
+            busy = associate.disabled = validate.disabled = false;
+        }
+    });
+    form.append(platformLabel, urlLabel, associate, preview);
+    block.append(form, feedback, channels);
+    return block;
+}
+
+function libraryContentIdHelp(item, packTitle, publicArtist) {
+    const mention = libraryLicenseMention(item, packTitle, publicArtist);
+    if (!mention) return null;
+    const block = document.createElement("details");
+    block.className = "library-verify-mention";
+    const title = document.createElement("summary");
+    title.textContent = "Aide Content ID · YouTube";
+    const hint = document.createElement("p");
+    hint.textContent = "Tu as reçu une réclamation Content ID de YouTube pour une musique dans ta vidéo ?";
+    const steps = document.createElement("ol");
+    for (const text of [
+        "Vérifie que ta licence autorise l’utilisation de cette musique dans la vidéo signalée.",
+        "Si elle l’autorise, copie le texte ci-dessous et remplace les champs entre crochets par les infos de ta vidéo.",
+        "Colle le texte dans ta contestation sur YouTube. Joins ton justificatif PDF si le formulaire le permet ; sinon, garde le code et le lien de vérification dans ton message."
+    ]) {
+        const step = document.createElement("li");
+        step.textContent = text;
+        steps.append(step);
+    }
+    const note = document.createElement("p");
+    note.textContent = "C’est toi qui envoies la contestation. Sonara Pack ne contacte pas YouTube à ta place.";
+    const draft = document.createElement("textarea");
+    draft.readOnly = true;
+    draft.rows = 12;
+    draft.className = "library-content-id-draft";
+    draft.setAttribute("aria-label", "Brouillon pour une réclamation Content ID");
+    draft.setAttribute("data-user-content", "");
+    const verifyUrl = new URL("/app/pages/catalog/license-verify.html", window.location.origin).href;
+    draft.value = [
+        "Bonjour, je demande l’examen de la réclamation Content ID ci-dessous.",
+        [
+            "Vidéo YouTube : [colle le lien de la vidéo signalée]",
+            "Passage concerné : [minutes et secondes, par ex. 01:12 à 01:35]",
+            "Date de publication de la vidéo sur YouTube : [jour/mois/année]"
+        ].join("\n"),
+        mention.proofText,
+        [
+            "Pour vérifier cette licence, ouvrez Sonara Verify et saisissez le code ci-dessus.",
+            "Lien Sonara Verify : " + verifyUrl
+        ].join("\n"),
+        "Justificatif : [joindre le PDF si le formulaire le permet]"
+    ].join("\n\n");
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "library-content-id-copy";
+    const icon = document.createElement("span");
+    icon.className = "library-content-id-copy-icon";
+    icon.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = "Copier le brouillon";
+    copy.append(icon, label);
+    let resetCopy;
+    const feedback = document.createElement("span");
+    feedback.setAttribute("role", "status");
+    copy.addEventListener("click", async () => {
+        try {
+            await navigator.clipboard.writeText(draft.value);
+            clearTimeout(resetCopy);
+            copy.dataset.copied = "true";
+            label.textContent = "Copié";
+            feedback.textContent = "";
+            resetCopy = setTimeout(() => {
+                delete copy.dataset.copied;
+                label.textContent = "Copier le brouillon";
+            }, 2000);
+        } catch {
+            draft.focus();
+            draft.select();
+            clearTimeout(resetCopy);
+            delete copy.dataset.copied;
+            label.textContent = "Copier le brouillon";
+            feedback.textContent = "Le texte est sélectionné. Copie-le manuellement.";
+        }
+    });
+    const actions = document.createElement("div");
+    actions.className = "library-verify-mention-actions library-content-id-actions";
+    actions.append(copy, libraryProofDownloadControls(item, packTitle, publicArtist, true), feedback);
+    block.append(title, hint, steps, note, draft, actions);
+    return block;
+}
+
+function libraryCertificateRow(item, packTitle, historical = false, publicArtist = "") {
+    const row = document.createElement("li");
+    const heading = document.createElement("strong");
+    heading.textContent = "Pack : " + (item.packTitle || packTitle || "nom non archivé");
+    const scope = document.createElement("span");
+    scope.textContent = item.scope === "track"
+        ? "Morceau : " + (item.trackTitle || "nom non archivé")
+        : "Licence du pack complet";
+
+    const status = document.createElement("span");
+    status.textContent = item.status === "legacy" ? (item.term === "perpetual" ? "Licence illimitée" : "Licence vérifiée")
+        : historical && item.status !== "perpetual" && libraryVerifyDate(item.expiresAt)
+            ? "Échéance d’origine : " + libraryVerifyDate(item.expiresAt)
+        : libraryLicenseDateLabel(item);
+    const formatter = new Intl.DateTimeFormat("fr-FR", {dateStyle: "long", timeStyle: "short"});
+    row.append(heading, scope, status);
+    if (item.artistName) {
+        const artist = document.createElement("span");
+        artist.textContent = "Artiste : " + item.artistName;
+        row.append(artist);
+    }
+    if (item.status === "legacy" && item.term !== "perpetual") {
+        const archiveNote = document.createElement("span");
+        archiveNote.textContent = "Ce pack a été acquis avant l’enregistrement des durées de licence. Les données de l’époque ne permettent pas de confirmer sa durée.";
+        row.append(archiveNote);
+    }
+    const termLabel = window.SonaraLicenseDuration?.labels?.[item.term];
+    if (item.status !== "legacy" && typeof termLabel === "string") {
+        const term = document.createElement("span");
+        term.textContent = "Durée acquise : " + termLabel;
+        row.append(term);
+    }
+    const paidAt = Date.parse(item.paidAt);
+    if (Number.isFinite(paidAt)) {
+        const purchase = document.createElement("span");
+        purchase.textContent = "Licence acquise le " + formatter.format(paidAt);
+        row.append(purchase);
+    }
+    const deliveredAt = Date.parse(item.firstDownloadedAt);
+    const download = document.createElement("span");
+    download.textContent = Number.isFinite(deliveredAt)
+        ? "Premier téléchargement enregistré le " + formatter.format(deliveredAt)
+        : "Date du téléchargement non archivée";
+    row.append(download, libraryArchivedRights(item, historical));
+    const displayCode = item.verificationCode || item.reference;
+    const hasVerifyCode = Boolean(item.verificationCode);
+    if (!historical && displayCode) {
+        const controls = document.createElement("div");
+        controls.className = "library-verify-copy";
+        const code = document.createElement("code");
+        code.textContent = displayCode;
+        const copy = document.createElement("button");
+        copy.type = "button";
+        copy.textContent = "Copier";
+        copy.setAttribute("aria-label", hasVerifyCode ? "Copier le code de vérification" : "Copier la référence du certificat");
+        const feedback = document.createElement("span");
+        feedback.setAttribute("role", "status");
+        copy.addEventListener("click", async () => {
+            try {
+                await navigator.clipboard.writeText(displayCode);
+                feedback.textContent = hasVerifyCode ? "Code copié" : "Référence copiée";
+            } catch {
+                const selection = window.getSelection?.();
+                const range = document.createRange();
+                range.selectNodeContents(code);
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+                feedback.textContent = "Copie automatique indisponible. Copie le texte sélectionné.";
+            }
+        });
+        const label = document.createElement("span");
+        label.className = "library-verify-copy-label";
+        label.textContent = hasVerifyCode ? "Code de vérification :" : "Référence du certificat :";
+        controls.append(label, code, copy, feedback);
+        row.append(controls);
+    }
+    if (!historical) {
+        const mention = libraryMentionControls(item, packTitle, publicArtist);
+        if (mention) row.append(mention);
+    }
+    return row;
+}
+
+
+function mountLibraryPackCertificates(packId, packTitle, open = false, publicArtist = "") {
+    const panel = content.querySelector("[data-library-pack-verify]");
+    if (!panel) return;
+    const channelPanel = content.querySelector("[data-library-pack-channels]");
+    const channelNotice = channelPanel.querySelector(".library-verify-status");
+    const channelHelp = channelPanel.querySelector(".library-channels-help");
+    const channelGroups = channelPanel.querySelector(".library-channels-groups");
+    const notice = panel.querySelector(".library-verify-status");
+    const list = panel.querySelector(".library-verify-list");
+    let loading = false;
+    let loaded = false;
+    async function refresh() {
+        if ((!panel.open && !channelPanel.open) || loading || loaded) return;
+        loading = true;
+        notice.textContent = "Chargement des certificats…";
+        channelNotice.textContent = "Chargement des chaînes…";
+        try {
+            const data = await fetchLibraryJson(API_URL + "/api/account/license-certificates/" + encodeURIComponent(packId), {
+                method: "POST",
+                headers: {Accept: "application/json"}
+            });
+            if (!panel.isConnected) return;
+            if (!data.enabled) { panel.hidden = channelPanel.hidden = true; return; }
+            const rows = data.items.map(item => libraryCertificateRow(item.current, packTitle, false, publicArtist));
+            const archived = data.items.flatMap(item => item.history);
+            if (archived.length) {
+                const historyRow = document.createElement("li");
+                const history = document.createElement("details");
+                const summary = document.createElement("summary");
+                summary.textContent = "Historique des certificats (" + archived.length + ")";
+                const historyList = document.createElement("ul");
+                historyList.className = "library-verify-list";
+                historyList.append(...archived.map(item => libraryCertificateRow(item, packTitle, true)));
+                history.append(summary, historyList);
+                historyRow.append(history);
+                rows.push(historyRow);
+            }
+            list.replaceChildren(...rows);
+            const current = data.items.map(item => item.current).filter(item => item?.reference && Array.isArray(item.channels));
+            const groups = current.map((item, index) => libraryChannelControls(item, current.length > 1
+                ? (item.trackTitle || item.trackName || (item.trackId ? "Licence du morceau " + (index + 1) : "Licence du pack"))
+                : ""));
+            const helpItems = data.items.map(item => item.current).filter(Boolean);
+            const helpBlocks = helpItems.map((item, index) => {
+                const help = libraryContentIdHelp(item, packTitle, publicArtist);
+                if (help && helpItems.length > 1) {
+                    const label = item.trackTitle || item.trackName || (item.trackId ? "Licence du morceau " + (index + 1) : "Licence du pack");
+                    const summary = help.querySelector("summary");
+                    summary.textContent += " · " + label;
+                    summary.setAttribute("data-user-content", "");
+                }
+                return help;
+            }).filter(Boolean);
+            channelHelp.replaceChildren(...helpBlocks);
+            channelGroups.replaceChildren(...groups);
+            channelNotice.textContent = groups.length ? "" : "Aucune licence disponible pour associer une chaîne.";
+            loaded = true;
+            notice.textContent = data.items.length ? "" : "Aucun certificat disponible pour ce pack.";
+        } catch {
+            if (!panel.isConnected) return;
+            list.replaceChildren();
+            notice.textContent = "Certificats indisponibles. Ferme et rouvre la section pour réessayer.";
+            channelNotice.textContent = "Chaînes indisponibles. Ferme et rouvre la section pour réessayer.";
+        } finally {
+            loading = false;
+        }
+    }
+    panel.addEventListener("toggle", event => { if (event.target === panel) refresh(); });
+    channelPanel.addEventListener("toggle", event => { if (event.target === channelPanel) refresh(); });
+    if (open) panel.open = true;
+}
+
+function renderLibraryCertificatePack(packId, pack, goBack = renderChoiceTelechargement) {
+    beginLibraryView();
+    setLibraryAmbientCover(pack);
+    const title = pack?.title || pack?.name || "Pack retiré du catalogue";
+    content.innerHTML = createLibraryBackButton() +
+        '<section class="library-overview library-verify-pack-view">' +
+        '<header class="library-all-packs-heading"><h1 data-user-content>' +
+        escapeLibraryHtml(title) + '</h1></header>' +
+        libraryPackExpiryMarkup(packId) + packCertificatePanel() + '</section>';
+    content.querySelector(".choice-back-button")?.addEventListener("click", goBack);
+    const scrollZone = content.closest(".scroll-zone");
+    if (scrollZone) scrollZone.scrollTop = 0;
+    mountLibraryPackCertificates(packId, pack?.title || pack?.name, true, pack?.artist);
+}
+
+content?.addEventListener("click", event => {
+    const trigger = event.target.closest("[data-library-certificates-for]");
+    if (!trigger || !content.contains(trigger)) return;
+    const id = trigger.dataset.libraryCertificatesFor;
+    const pack = packs.find(item => String(item.id) === id);
+    renderLibraryCertificatePack(id, pack, trigger.dataset.historySource === "pack" ? renderPack : renderTrack);
+});
+
 async function getLibraryAccountDownloads() {
     const profile =
         getCurrentLibraryProfile();
@@ -790,6 +1768,7 @@ async function getLibraryAccountDownloads() {
         );
     }
 
+    await refreshLibraryLicenseDurations();
     return data.account;
 }
 
@@ -918,6 +1897,7 @@ function createLibraryPackPreview(pack) {
             <span class="library-preview-pack-info">
                 <strong>${title}</strong>
                 <small>${artist}</small>
+                ${libraryPackExpiryMarkup(pack.id)}
             </span>
         </button>
     `;
@@ -1119,6 +2099,42 @@ async function refreshLibraryEdgeCapabilities() {
 }
 window.setInterval(refreshLibraryEdgeCapabilities, 180000);
 
+let libraryRedownloadNoticeShown = false;
+
+function showLibraryRedownloadNotice() {
+    if (libraryRedownloadNoticeShown ||
+        !window.SonaraLicenseDuration?.localMode?.()) return;
+
+    const region = document.querySelector("[data-library-redownload-notice]");
+    if (!region) return;
+    if (document.hidden) {
+        document.addEventListener("visibilitychange", showLibraryRedownloadNotice, { once: true });
+        return;
+    }
+
+    libraryRedownloadNoticeShown = true;
+    const key = "sonara.local.v1.library.redownload-notice.seen";
+    try {
+        if (localStorage.getItem(key) === "1") return;
+        localStorage.setItem(key, "1");
+    } catch {
+        // If browser storage is blocked, still show at most once on this page.
+    }
+
+    const card = document.createElement("div");
+    card.className = "library-redownload-notice-card";
+    card.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+        <div>
+            <strong>Un problème de téléchargement ?</strong>
+            <p>Vous pouvez retélécharger gratuitement le pack complet ou le morceau, selon votre achat, tant que votre licence est valide.</p>
+        </div>`;
+    card.addEventListener("animationend", () => card.remove(), { once: true });
+    region.append(card);
+    // Fallback if styles are unavailable or the animation is interrupted.
+    window.setTimeout(() => card.remove(), 15250);
+}
+
 async function startLibraryPage() {
     if (!content) {
         console.error(
@@ -1140,8 +2156,9 @@ async function startLibraryPage() {
     }
 
     initializeLibraryNavigation();
-
+    await finishLibraryChannelVerification();
     await loadLibrary();
+    showLibraryRedownloadNotice();
 }
 
 startLibraryPage();
@@ -1683,6 +2700,7 @@ async function renderPack() {
 >
     <h3 data-user-content>${pack.title}</h3>
     <p data-user-content>${pack.artist}</p>
+    ${libraryPackExpiryMarkup(pack.id)}
   </div>
 `).join("")}
        
@@ -1691,6 +2709,7 @@ async function renderPack() {
   </section>
   `;
 
+    content.querySelector(".pack-page")?.insertAdjacentHTML("afterend",libraryUnavailableHistory(false));
     const choiceBackBtn = document.querySelector(".choice-back-button");
 
 
@@ -1737,6 +2756,7 @@ function renderDownloadedPack(packId) {
             ? packData.tracks
             : [];
 
+    const onlyPackAction = Boolean(window.SonaraLicenseDuration?.localMode());
     setLibraryAmbientCover(packData);
 
     content.innerHTML = `
@@ -1747,7 +2767,7 @@ function renderDownloadedPack(packId) {
 
    
 
-    <section class="download-pack-page">
+    <section class="download-pack-page${onlyPackAction ? " library-pack-owned-local" : ""}">
 
         <div class="pack-hero sonara-stats-hero" data-sonara-stats-hero>
     <div class="left-side">
@@ -1794,9 +2814,10 @@ function renderDownloadedPack(packId) {
                 packId:
                     packData.id
             })
-        )}">Télécharger</button>
+        )}">${onlyPackAction ? `<span class="library-pack-download-label">Télécharger le pack</span><svg class="library-pack-download-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>` : "Télécharger"}</button>
         </div>
-         <button class="js-download-pack-desktop"
+         <button class="js-download-pack-desktop" type="button"
+         ${onlyPackAction ? 'title="Télécharger le pack"' : ""}
          data-download="${escapeLibraryHtml(
             createLibraryDownloadUrl({
                 downloadPage:
@@ -1804,7 +2825,7 @@ function renderDownloadedPack(packId) {
                 packId:
                     packData.id
             })
-        )}">Télécharger</button>
+        )}">${onlyPackAction ? `<span class="library-pack-download-label">Télécharger le pack</span><svg class="library-pack-download-icon" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>` : "Télécharger"}</button>
 
         <button class="pack-share-button pack-share-button-mobile js-share-library-pack" type="button" aria-label="Partager" title="Partager">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1817,8 +2838,9 @@ function renderDownloadedPack(packId) {
       ${window.SonaraPackStats?.renderPackHero(packData) || ""}
       ${window.SonaraPackStats?.renderNav("desktop") || ""}
     </div>
+    ${window.SonaraLicenseDuration?.localMode() && libraryHasDuration(packData.id) ? packCertificatePanel() : ""}
    <div class="track-row-separator"></div>
-    <div class="track">
+    <div class="track${libraryHasDuration(packData.id)?' library-license-list library-pack-track-list':''}">
 
     <div class="track-list-center">
       <div class="track-list">
@@ -1826,7 +2848,7 @@ function renderDownloadedPack(packId) {
       <span class="track-title">Titre</span>
       <span class="track-artist-placement">Artiste</span>
       <span class="track-duration-placement">Durée</span>
-      <span class="track-price-placement">Retéléchargement</span>
+      ${onlyPackAction ? "" : `<span class="track-price-placement">Retéléchargement</span>`}
       </div>
     </div> 
 
@@ -1865,7 +2887,7 @@ function renderDownloadedPack(packId) {
     <span class="duration">${formatDuration(track.duration)}</span>
         </div>
 
-        <button class="track-price js-download-track"
+        ${onlyPackAction ? "" : `<button class="track-price js-download-track"
         data-telechargement-url="${track.downloadZip}"
         data-download="${escapeLibraryHtml(
             createLibraryDownloadUrl({
@@ -1877,7 +2899,7 @@ function renderDownloadedPack(packId) {
                     track.id
             })
         )}"
-        >Télécharger</button>
+        >Télécharger</button>`}
       </div> 
 
    
@@ -1914,7 +2936,7 @@ function renderDownloadedPack(packId) {
          
 
 
-        <button class="track-price-mobile js-download-track"
+        ${onlyPackAction ? "" : `<button class="track-price-mobile js-download-track"
         data-telechargement-url="${track.downloadZip}"
         data-download="${escapeLibraryHtml(
             createLibraryDownloadUrl({
@@ -1926,7 +2948,7 @@ function renderDownloadedPack(packId) {
                     track.id
             })
         )}"
-        >Télécharger</button>
+        >Télécharger</button>`}
       </div> 
 
      
@@ -2005,6 +3027,12 @@ function renderDownloadedPack(packId) {
      
   `;
 
+    const scrollZone = content.closest(".scroll-zone");
+    if (scrollZone) scrollZone.scrollTop = 0;
+    mountLibraryPackCertificates(String(packData.id), packData.title || packData.name, false, packData.artist);
+    mountLibraryPackLicense(packData.id);
+    applyLibraryRenewalActions(packData.id);
+
     const backPack = document.querySelector(".choice-back-button");
 
     backPack.addEventListener("click", () => {
@@ -2057,7 +3085,7 @@ function renderDownloadedPack(packId) {
         audio.ontimeupdate = () => {
             if (!audio.duration) return;
 
-            const progress = (audio.currentTime / audio.duration) * 100;
+            const progress = (libraryElapsed(audio) / libraryDuration(audio)) * 100;
             miniPlayerProgressFill.style.width = `${progress}%`;
         };
     }
@@ -2298,10 +3326,10 @@ trackRowsMobile.forEach(row => {
         if (!currentGrandAudio || !currentGrandAudio.duration) return;
 
         const progress =
-            (currentGrandAudio.currentTime / currentGrandAudio.duration) * 100;
+            (libraryElapsed(currentGrandAudio) / libraryDuration(currentGrandAudio)) * 100;
 
-        grandPlayerCurrentTime.textContent = formatDuration(currentGrandAudio.currentTime);
-        grandPlayerTotalTime.textContent = formatDuration(currentGrandAudio.duration);
+        grandPlayerCurrentTime.textContent = formatDuration(libraryElapsed(currentGrandAudio));
+        grandPlayerTotalTime.textContent = formatDuration(libraryDuration(currentGrandAudio));
 
         grandPlayerProgressFill.style.width = `${progress}%`;
         grandPlayerProgressThumb.style.left = `${progress}%`;
@@ -2333,7 +3361,7 @@ trackRowsMobile.forEach(row => {
 
         let percent = (clientX - rect.left) / rect.width;
         percent = Math.max(0, Math.min(1, percent));
-        currentGrandAudio.currentTime = percent * currentGrandAudio.duration;
+        currentGrandAudio.currentTime = libraryListeningWindow(currentGrandAudio).start + percent * libraryDuration(currentGrandAudio);
         updateGrandPlayerProgress();
     }
     grandPlayerProgressBar.addEventListener("click", (e) => {
@@ -2427,6 +3455,7 @@ trackRowsMobile.forEach(row => {
     }
 
     document.querySelectorAll(".js-share-library-pack").forEach((sharePackButton) => {
+        window.SonaraShareIcon?.apply(sharePackButton);
         sharePackButton.addEventListener("click", async (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2437,6 +3466,7 @@ trackRowsMobile.forEach(row => {
     const packDownloadBtns = document.querySelectorAll(".js-download-pack, .js-download-pack-desktop");
 
 packDownloadBtns.forEach((btn) => {
+    if(btn.classList.contains("library-renewal-action")) return;
     btn.addEventListener("click", (e) => {
         e.stopPropagation();
 
@@ -2457,6 +3487,7 @@ packDownloadBtns.forEach((btn) => {
 const trackDownloadBtns = document.querySelectorAll(".js-download-track");
 
 trackDownloadBtns.forEach((btn) => {
+    if(btn.classList.contains("library-renewal-action")) return;
     btn.addEventListener("click", (e) => {
         e.stopPropagation();
 
@@ -2524,14 +3555,15 @@ async function renderTrack() {
     }
 
 
+    const showTrackLicenses = downloadedTracks.some(track=>libraryHasDuration(track.packId,track.id));
     setLibraryAmbientCover(downloadedTracks[0] || null);
 
     content.innerHTML = `
 
  ${createLibraryBackButton()}
 
-   <div class="track">
-
+   <div class="track${showTrackLicenses?' library-license-list library-single-track-list':''}">
+   ${showTrackLicenses?`<div class="track-list-center"><div class="track-list"><span class="track-number">#</span><span class="track-title">Titre</span><span class="track-artist-placement">Artiste</span><span class="track-duration-placement">Durée</span><span class="library-license-heading" data-i18n-whole-text>Licence</span><span class="track-price-placement" data-i18n-whole-text>Actions</span></div></div>`:''}
   
 
     ${downloadedTracks.map((track, index) => `
@@ -2569,6 +3601,7 @@ async function renderTrack() {
     <span class="duration">${formatDuration(track.duration)}</span>
         </div>
 
+        ${showTrackLicenses?libraryLicenseCell(track.packId,track.id):''}
         <button class="track-price js-download-track"
         data-telechargement-url="${track.downloadZip}"
         data-download="${escapeLibraryHtml(
@@ -2631,6 +3664,7 @@ async function renderTrack() {
             })
         )}"
         >Télécharger</button>
+        ${showTrackLicenses?libraryLicenseCell(track.packId,track.id):''}
       </div> 
 
      
@@ -2709,6 +3743,8 @@ async function renderTrack() {
   `;
    
 
+    applyLibraryRenewalActions();
+    content.querySelector(".track")?.insertAdjacentHTML("afterend",libraryUnavailableHistory(true));
     const choiceBackBtn = document.querySelector(".choice-back-button");
 
     choiceBackBtn.addEventListener("click", () => {
@@ -2761,7 +3797,7 @@ async function renderTrack() {
         audio.ontimeupdate = () => {
             if (!audio.duration) return;
 
-            const progress = (audio.currentTime / audio.duration) * 100;
+            const progress = (libraryElapsed(audio) / libraryDuration(audio)) * 100;
             miniPlayerProgressFill.style.width = `${progress}%`;
         };
     }
@@ -3001,10 +4037,10 @@ trackRowsMobile.forEach(row => {
         if (!currentGrandAudio || !currentGrandAudio.duration) return;
 
         const progress =
-            (currentGrandAudio.currentTime / currentGrandAudio.duration) * 100;
+            (libraryElapsed(currentGrandAudio) / libraryDuration(currentGrandAudio)) * 100;
 
-        grandPlayerCurrentTime.textContent = formatDuration(currentGrandAudio.currentTime);
-        grandPlayerTotalTime.textContent = formatDuration(currentGrandAudio.duration);
+        grandPlayerCurrentTime.textContent = formatDuration(libraryElapsed(currentGrandAudio));
+        grandPlayerTotalTime.textContent = formatDuration(libraryDuration(currentGrandAudio));
 
         grandPlayerProgressFill.style.width = `${progress}%`;
         grandPlayerProgressThumb.style.left = `${progress}%`;
@@ -3036,7 +4072,7 @@ trackRowsMobile.forEach(row => {
 
         let percent = (clientX - rect.left) / rect.width;
         percent = Math.max(0, Math.min(1, percent));
-        currentGrandAudio.currentTime = percent * currentGrandAudio.duration;
+        currentGrandAudio.currentTime = libraryListeningWindow(currentGrandAudio).start + percent * libraryDuration(currentGrandAudio);
         updateGrandPlayerProgress();
     }
     grandPlayerProgressBar.addEventListener("click", (e) => {
@@ -3132,6 +4168,7 @@ trackRowsMobile.forEach(row => {
     const packDownloadBtns = document.querySelectorAll(".js-download-pack, .js-download-pack-desktop");
 
 packDownloadBtns.forEach((btn) => {
+    if(btn.classList.contains("library-renewal-action")) return;
     btn.addEventListener("click", (e) => {
         e.stopPropagation();
 
@@ -3152,6 +4189,7 @@ packDownloadBtns.forEach((btn) => {
 const trackDownloadBtns = document.querySelectorAll(".js-download-track");
 
 trackDownloadBtns.forEach((btn) => {
+    if(btn.classList.contains("library-renewal-action")) return;
     btn.addEventListener("click", (e) => {
         e.stopPropagation();
 

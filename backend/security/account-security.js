@@ -52,6 +52,9 @@ function isProtected(req) {
   if (p === "/api/packs/pending" || /^\/api\/creator\/packs/.test(p)) return true;
   return false;
 }
+function isPermanentlyBanned(account) {
+  return String(account?.status || "").trim().toLowerCase() === "banned";
+}
 function createAccountGate({ findTokenAccount, saveAccount, findAccountById }) {
   async function authenticate(req) {
     const token = bearer(req);
@@ -59,7 +62,7 @@ function createAccountGate({ findTokenAccount, saveAccount, findAccountById }) {
     const match = await findTokenAccount(digestToken(token));
     if (!match || !findSession(match.account, digestToken(token))) return null;
     const status = String(match.account.status || "").toLowerCase();
-    if (["banned", "suspended", "rejected"].includes(status)) return null;
+    if (isPermanentlyBanned(match.account) || ["suspended", "rejected"].includes(status)) return null;
     return match;
   }
   async function middleware(req, res, next) {
@@ -119,6 +122,9 @@ function createAccountGate({ findTokenAccount, saveAccount, findAccountById }) {
     }
   }
   async function issue(rootUser, account) {
+    if (isPermanentlyBanned(account)) {
+      throw Object.assign(new Error("Compte banni."), { code: "ACCOUNT_BANNED" });
+    }
     // Gradually migrate credentials created by older Pre-V1 builds.
     if (typeof account.password === "string" && account.password && !account.password.startsWith(`${HASH_PREFIX}$`)) {
       account.password = hashPassword(account.password);
@@ -146,4 +152,4 @@ function createAccountGate({ findTokenAccount, saveAccount, findAccountById }) {
   }
   return { middleware, issue, restore, logout, authenticate };
 }
-module.exports = {hashPassword,verifyPassword,makeSession,findSession,digestToken,bearer,createAccountGate,isProtected};
+module.exports = {isPermanentlyBanned,hashPassword,verifyPassword,makeSession,findSession,digestToken,bearer,createAccountGate,isProtected};

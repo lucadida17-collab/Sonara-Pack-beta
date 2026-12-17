@@ -1,0 +1,34 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #070d18; color: #eef5ff; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; padding: clamp(16px, 6vw, 72px); background: radial-gradient(ellipse at top, #162e4b, transparent 75%); }
+main { max-width: 720px; margin: auto; padding: clamp(18px, 5vw, 44px); background: #101c2d; border: 1px solid #2e4560; border-radius: 22px; box-shadow: 0 20px 55px #0005; }
+.brand { color: #b6e0ff; font-weight: 700; text-underline-offset: .22em; }
+.eyebrow { margin-top: 40px; margin-bottom: 8px; color: #93c9ef; font-size: .78rem; font-weight: 800; letter-spacing: .16em; }
+h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.85rem); line-height: 1.12; }
+p { color: #c1d2e6; line-height: 1.55; }
+form { margin-top: 26px; }
+label { display: block; font-weight: 700; margin-bottom: 8px; }
+.controls { display: flex; gap: 10px; }
+input, button { font: inherit; min-height: 46px; border-radius: 10px; border: 1px solid #6487a6; padding: 8px 12px; }
+input { flex: 1 1 auto; min-width: 0; width: 100%; color: #eef5ff; background: #0a1322; }
+input::placeholder { color: #94abcd; font-size: .84em; }
+button { font-weight: 800; color: #081624; background: #a9deff; cursor: pointer; }
+button:disabled { opacity: .7; cursor: wait; }
+:focus-visible { outline: 2px solid #b1e4ff; outline-offset: 3px; }
+#feedback:empty { display: none; }
+#result { margin-top: 24px; padding: 18px; border: 1px solid #487691; border-radius: 12px; background: #142a40; overflow-wrap: anywhere; }
+#result h2 { margin: 0 0 16px; font-size: 1.25rem; }
+dl { margin: 0; }
+.result-titles, .result-details:not([hidden]) { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+.result-titles > div { min-width: 0; padding: 12px 14px; border-radius: 10px; background: #102135; }
+.result-titles dt { font-size: .85rem; }
+.result-titles dd { margin-top: 5px; font-size: clamp(1.12rem, 3vw, 1.45rem); line-height: 1.25; }
+.result-details:not([hidden]) { margin-top: 18px; }
+dt { color: #bad1e5; }
+dd { margin: 0; font-weight: 650; }
+#result-note { margin-bottom: 0; font-size: .92rem; }
+@media (max-width: 450px) {
+  .controls { flex-direction: column; }
+  #result { padding: 14px; }
+  .result-titles, .result-details:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+}

@@ -114,6 +114,7 @@ function initDynamicHeader() {
   );
 
   if (shareButton) {
+    window.SonaraShareIcon?.apply(shareButton);
     shareButton.addEventListener("click", shareSonaraPlatform);
   }
 

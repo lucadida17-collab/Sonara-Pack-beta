@@ -353,6 +353,7 @@ function openMyPackEditor(pack, onSaved) {
           required
         >
       </label>
+      ${window.SonaraListeningEditor.fields(track, index)}
       <label>
         Changer la version du son
         <input
@@ -422,7 +423,8 @@ function openMyPackEditor(pack, onSaved) {
       const payload = new FormData();
       const trackChanges = tracks.map((track, index) => ({
         id: track.id,
-        title: String(form.get(`trackTitle_${index}`) || "").trim()
+        title: String(form.get(`trackTitle_${index}`) || "").trim(),
+        ...window.SonaraListeningEditor.read(form, track, index)
       }));
 
       payload.append("accountId", getMyPackAccountId() || "");
@@ -705,6 +707,7 @@ async function initializeMyPacks() {
     selected.clear();
 
     const commercialActive = data.commercialState?.paymentsActive === true;
+    const localV1 = data.commercialState?.environment === "local" && data.commercialState?.mode === "COMMERCIAL";
 
     statsZone.querySelector('[data-my-pack-stat="packs"]').textContent = String(data.stats?.packCount || 0);
     statsZone.querySelector('[data-my-pack-stat="downloads"]').textContent = String(data.stats?.downloadCount || 0);
@@ -770,10 +773,9 @@ async function initializeMyPacks() {
               ? `<p class="my-pack-rejection"><strong>Motif :</strong> ${escapeMyPackHtml(pack.rejectionReason)}</p>`
               : ""}
             <div class="my-pack-card-footer">
-              <span class="my-pack-license-status">
-                <i data-lucide="shield-check"></i>
-                Licence
-              </span>
+              ${localV1 && String(pack.contentType || "audio").toLowerCase() === "audio"
+                ? `<button class="my-pack-manage-button" type="button" data-manage-license><i data-lucide="shield-check"></i>Licence et durée</button>`
+                : `<span class="my-pack-license-status"><i data-lucide="shield-check"></i>Licence</span>`}
               <div class="my-pack-card-actions">
                 <button class="my-pack-manage-button" type="button" data-manage-pack>
                   Paramètres du pack
@@ -819,6 +821,13 @@ async function initializeMyPacks() {
           return;
         }
 
+        const licenseButton = event.target.closest("[data-manage-license]");
+        if (licenseButton && !selectionMode) {
+          event.preventDefault();
+          event.stopPropagation();
+          window.location.href = myPackManagementUrl(card.dataset.packId) + "&panel=license";
+          return;
+        }
         const manageButton = event.target.closest("[data-manage-pack]");
         if (manageButton && !selectionMode) {
           event.preventDefault();
@@ -840,7 +849,7 @@ async function initializeMyPacks() {
       });
 
       card.addEventListener("keydown", (event) => {
-        if (selectionMode || !["Enter", " "].includes(event.key)) return;
+        if (event.target !== card || selectionMode || !["Enter", " "].includes(event.key)) return;
         event.preventDefault();
         window.location.href = myPackManagementUrl(card.dataset.packId);
       });

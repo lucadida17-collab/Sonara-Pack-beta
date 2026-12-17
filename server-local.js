@@ -4,6 +4,9 @@ const {
   verifyPassword,
   createAccountGate,
   findSession,
+  bearer,
+  digestToken,
+  isPermanentlyBanned,
 } = require("./backend/security/account-security");
 const { installApiHardening } = require("./backend/security/api-hardening");
 const { createPrivateMedia } = require("./backend/security/private-media");
@@ -50,10 +53,11 @@ const {
   createLicenseProtection,
   hashFileSha256,
   FINGERPRINT_STATUS,
-  normalizeTrackRights,
-  packRequiresRightsReview,
 } = require("./backend/features/licenses/license-protection");
 const humanCreationModeration = require("./backend/features/moderation/human-creation");
+const localLicenseReview = require("./backend/features/licenses/local-v1-license-review");
+const licenseTerms = require("./backend/features/licenses/local-v1-license-terms");
+const licenseScope = require('./backend/features/licenses/local-v1-license-scope');
 const {
   registerHumanCreationReviewRoutes,
 } = require("./backend/features/moderation/human-review-routes");
@@ -72,7 +76,6 @@ const {
   normalizeStoredPreview,
   ANALYSIS_VERSION: PREVIEW_ANALYSIS_VERSION,
 } = require("./backend/features/audio/preview-selector");
-const { applyCreatorPreview, applyModeratorPreviews, validatePreviewStart } = require("./backend/features/audio/preview-policy");
 const {
   validateMp3Upload,
   MAX_MP3_FILE_SIZE_BYTES,
@@ -108,8 +111,6 @@ const {
 const {
   buildMissionPayload,
   resolveMissionMode,
-  selectPublishedArtistPacks,
-  buildV1MissionMetrics,
 } = require("./backend/features/missions/mission-system");
 const {
   grantMissionRewardOnce,
@@ -213,6 +214,12 @@ if (commercialPolicy.stripeEnabled && !/^sk_test_/i.test(stripeSecretKey)) {
   );
 }
 const stripe = Stripe(stripeSecretKey || "sk_test_pre_v1_disabled");
+const { canRepeatTestPurchase } = require("./backend/features/finance/local-v1-repeat-purchase");
+const repeatTestPurchase = canRepeatTestPurchase(commercialPolicy, stripeSecretKey, process.env.LOCAL_V1_REPEAT_PURCHASE_TEST);
+// Same strict LOCAL V1 / Stripe TEST gate as the repeat-purchase development switch.
+const simulateLicenseExpiration = canRepeatTestPurchase(commercialPolicy, stripeSecretKey, process.env.LOCAL_V1_SIMULATE_LICENSE_EXPIRATION);
+const simulateUnavailableTracks = canRepeatTestPurchase(commercialPolicy, stripeSecretKey, process.env.LOCAL_V1_SIMULATE_UNAVAILABLE_TRACK);
+if (repeatTestPurchase) console.warn("[LOCAL V1 TEST] Repeat Stripe TEST purchases enabled; turn off after testing.");
 const stripeWebhookSecret = String(
   process.env.STRIPE_WEBHOOK_SECRET || "",
 ).trim();
@@ -266,86 +273,59 @@ const founderFinance = registerFounderFinance({
 
 const PORT = process.env.PORT || 3001;
 
-// LOCAL: accept only valid HTTP(S) origins, never a wildcard or a null origin.
-function parseLocalCorsOrigin(value) {
-  try {
-    const parsed = new URL(String(value || "").trim());
-    if (
-      !["http:", "https:"].includes(parsed.protocol) ||
-      parsed.username || parsed.password || parsed.search || parsed.hash ||
-      parsed.pathname !== "/"
-    ) return null;
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function isLoopbackFrontHost(hostname) {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
-}
-
-function isPrivateFrontHost(hostname) {
-  return /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)/.test(hostname) &&
-    /^(?:\d{1,3}\.){3}\d{1,3}$/.test(hostname);
-}
-
-const localLanEnabled = String(process.env.SONARA_LOCAL_ALLOW_LAN || "").toLowerCase() === "true";
-const allowedOrigins = new Set([
+const allowedOrigins = [
   "http://127.0.0.1:5500",
   "http://localhost:5500",
   "http://127.0.0.1:5501",
   "http://localhost:5501",
   "http://127.0.0.1:3001",
   "http://localhost:3001",
-  ...String(process.env.ALLOWED_ORIGINS || "").split(","),
-].map(parseLocalCorsOrigin).filter(Boolean).map((parsed) => parsed.origin));
-
-// FRONT_URL is an explicit configuration for this environment, not a public wildcard.
-const configuredLocalFront = parseLocalCorsOrigin(frontUrl);
-if (configuredLocalFront && (
-  isLoopbackFrontHost(configuredLocalFront.hostname) ||
-  (localLanEnabled && isPrivateFrontHost(configuredLocalFront.hostname))
-)) {
-  allowedOrigins.add(configuredLocalFront.origin);
-}
-
-function isAllowedLocalOrigin(origin) {
-  const parsed = parseLocalCorsOrigin(origin);
-  if (!parsed) return false;
-  if (allowedOrigins.has(parsed.origin)) return true;
-  // Live Server can increment its port when the default 5500 is already busy.
-  // This allowance is loopback-only; LAN still requires explicit configuration.
-  const port = Number(parsed.port);
-  return isLoopbackFrontHost(parsed.hostname) && port >= 5500 && port <= 5599;
-}
+  ...String(process.env.ALLOWED_ORIGINS || "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+];
 
 function resolveFrontUrl(req) {
   const candidates = [req?.headers?.origin, req?.headers?.referer];
+
   for (const candidate of candidates) {
     if (!candidate) continue;
+
     try {
-      const origin = new URL(String(candidate)).origin;
-      if (isAllowedLocalOrigin(origin)) return origin;
+      const parsed = new URL(String(candidate));
+      const origin = parsed.origin.replace(/\/+$/, "");
+      const isConfiguredOrigin = origin === frontUrl;
+      const isAllowedOrigin = allowedOrigins.includes(origin);
+      const isLocalFront =
+        ["localhost", "127.0.0.1"].includes(parsed.hostname) ||
+        parsed.hostname.startsWith("192.168.") ||
+        parsed.hostname.startsWith("10.");
+
+      if (
+        isConfiguredOrigin ||
+        isAllowedOrigin ||
+        ((frontUrl.includes("localhost") || frontUrl.includes("127.0.0.1")) &&
+          isLocalFront &&
+          parsed.port === "5500")
+      ) {
+        return origin;
+      }
     } catch {
       // Origine invalide : on conserve l'URL configurée pour l'environnement.
     }
   }
+
   return frontUrl;
 }
-
-// Reject the request itself, not just its CORS response headers.
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  if (!origin || isAllowedLocalOrigin(origin)) return next();
-  console.warn(`[CORS:LOCAL] Origine refusée : ${JSON.stringify(String(origin).slice(0, 300))}`);
-  return res.status(403).json({ success: false, code: "LOCAL_ORIGIN_NOT_ALLOWED", message: "Origine non autorisée par Sonara." });
-});
 
 app.use(
   cors({
     origin(origin, callback) {
-      return callback(null, !origin || isAllowedLocalOrigin(origin));
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origine non autorisée par Sonara."));
     },
     credentials: true,
   }),
@@ -428,6 +408,29 @@ app.post("/api/auth/restore", (req, res) =>
     .restore(req, res)
     .catch(() => res.status(503).json({ success: false })),
 );
+// A revoked session can identify a ban notice, never authorize account access.
+app.get("/api/auth/ban-notice", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const token = bearer(req);
+  if (!token) return res.sendStatus(204);
+  const digest = digestToken(token);
+  const now = Date.now();
+  const account = readJsonArray(usersPath).flatMap(root => root.accounts || []).find(item =>
+    (item.revokedBanSessions || []).some(session =>
+      session.expiresAt > now && session.tokenHash === digest
+    )
+  );
+  if (!account) return res.sendStatus(204);
+  if (isPermanentlyBanned(account)) return refuseBannedLogin(res, account, { includeReason: true });
+  const status = String(account.status || "").toLowerCase();
+  if (status === "approved") return res.json({ code: "BAN_LIFTED" });
+  if (status === "suspended") return res.json({ code: "ACCOUNT_SUSPENDED" });
+  if (["rejected", "disabled", "deleted"].includes(status)) {
+    return res.json({ code: "ACCOUNT_ACCESS_DENIED" });
+  }
+  if (status === "pending") return res.json({ code: "ACCOUNT_PENDING" });
+  return res.sendStatus(204);
+});
 app.post("/api/auth/logout", (req, res) =>
   accountSecurity
     .logout(req, res)
@@ -453,6 +456,7 @@ app.use((req, res, next) => {
     (async () => {
       const match = await findRootAndAccountById(accountId);
       if (!match?.account) return sendJson(payload);
+      if (isPermanentlyBanned(match.account)) return refuseBannedLogin(res, match.account);
       const sessionToken = await accountSecurity.issue(
         match.rootUser,
         match.account,
@@ -601,15 +605,26 @@ function isPackEvidenceField(fieldname) {
 
 function isAllowedCreationEvidence(file) {
   const extension = path.extname(file?.originalname || "").toLowerCase();
-  // Preuves destinées à une consultation privée, jamais exécutées par le navigateur.
-  const permitted = new Set([
-    ".mid", ".midi", ".flp", ".als", ".rpp", ".cpr", ".ptx",
-    ".song", ".logicx", ".wav", ".mp3", ".flac", ".aif", ".aiff",
-    ".zip", ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt"
+  const blocked = new Set([
+    ".exe",
+    ".msi",
+    ".bat",
+    ".cmd",
+    ".com",
+    ".scr",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".php",
+    ".py",
+    ".sh",
+    ".ps1",
   ]);
-  // Dans fileFilter de Multer, le flux n’a pas encore fourni file.size.
-  // La limite de 100 Mo est appliquée par multer.limits.fileSize.
-  return permitted.has(extension);
+  return (
+    Boolean(extension) &&
+    !blocked.has(extension) &&
+    Number(file?.size || 0) <= PACK_MAX_EVIDENCE_SIZE
+  );
 }
 
 function packFileFilter(req, file, cb) {
@@ -932,6 +947,17 @@ function removeFileIfExists(filePath) {
   }
 }
 
+function normalizeListeningBounds(track, duration) {
+  const start = track.listeningStart == null ? 0 : track.listeningStart;
+  const end = track.listeningEnd == null ? null : track.listeningEnd;
+  if (start === 0 && end === null) return { listeningStart: 0, listeningEnd: null };
+  if (!Number.isFinite(duration) || duration <= 0 ||
+      !Number.isFinite(start) || start < 0 ||
+      (end !== null && (!Number.isFinite(end) || end > duration)) ||
+      (end ?? duration) - start < 0.099) return null;
+  return { listeningStart: start, listeningEnd: end };
+}
+
 async function validatePendingPackRequest(req) {
   if (!req.body?.packData) {
     return {
@@ -1118,7 +1144,21 @@ async function validatePendingPackRequest(req) {
         )
         .slice(0, PACK_MAX_EVIDENCE_FILES)
     : [];
+  if (localLicenseReview.enabled(commercialPolicy)) {
+    const assessment = localLicenseReview.assessLicense(pack.license);
+    if (!assessment.valid) return { valid: false, status: 422, code: "LICENSE_CONTRADICTION", issues: assessment.issues, message: localLicenseReview.REVIEW_ERROR };
+  }
+  if (licenseTerms.enabled(commercialPolicy,pack)) {
+    try { pack.localV1LicenseTerms = licenseTerms.normalizeTerms(pack.localV1LicenseTerms,tracks); }
+    catch (error) { return {valid:false,status:422,code:error.code,message:error.message}; }
+  } else delete pack.localV1LicenseTerms;
   pack.license = normalizePackLicense(pack.license);
+  // Review state belongs to the server, never to the uploaded pack JSON.
+  delete pack.localV1LicenseReview;
+  delete pack.localV1LicenseReviewDecision;
+  delete pack.licenseReview;
+  delete pack.localV1LicenseReviewEnabled;
+  delete pack.requiresLicenseReview;
 
   const files = Array.isArray(req.files) ? req.files : [];
   const fileByField = new Map(files.map((file) => [file.fieldname, file]));
@@ -1139,15 +1179,6 @@ async function validatePendingPackRequest(req) {
   if (normalizedContentType === "audio") {
     for (let index = 0; index < tracks.length; index += 1) {
       const track = tracks[index];
-      const rightsValidation = normalizeTrackRights(track?.rightsInfo);
-      if (!rightsValidation.valid) {
-        return {
-          valid: false, status: 400,
-          code: rightsValidation.code,
-          message: `Track ${index + 1} : ${rightsValidation.message}`
-        };
-      }
-      track.rightsInfo = rightsValidation.value;
       const trackTitle = String(track?.title || "").trim();
       const trackIsFree =
         track?.isFree === true ||
@@ -1362,11 +1393,7 @@ async function validatePendingPackRequest(req) {
     };
   }
   for (const evidenceFile of evidenceFiles) {
-    // Après Multer, file.size est fiable : 100 Mo maximum par justificatif,
-    // indépendamment de la limite plus large autorisée pour les ressources DAW.
-    if (!isAllowedCreationEvidence(evidenceFile) ||
-        Number(evidenceFile.size || 0) <= 0 ||
-        Number(evidenceFile.size || 0) > PACK_MAX_EVIDENCE_SIZE) {
+    if (!isAllowedCreationEvidence(evidenceFile)) {
       return {
         valid: false,
         status: 400,
@@ -1425,13 +1452,23 @@ try {
   );
 }
 
+const localV1EvidenceStore = localLicenseReview.enabled(commercialPolicy) ? new (require("./backend/features/licenses/local-v1-evidence-store").LocalV1EvidenceStore)({
+  dataDir: path.join(__dirname, "data"), secret: process.env.EVIDENCE_HMAC_SECRET,
+}) : null;
+const localLicenseTerms = localV1EvidenceStore ? licenseTerms.createService(localV1EvidenceStore, {simulateExpiration:simulateLicenseExpiration,simulateUnavailableTracks}) : null;
 const licenseProtection = createLicenseProtection({
-  environment: "local",
-  dataDir: path.join(__dirname, "data"),
+  environment: "local", dataDir: path.join(__dirname, "data"),
+  store: localV1EvidenceStore ||
+    licenseScope.preV1Store(commercialPolicy, path.join(__dirname, "data")),
 });
 licenseProtection
   .init()
   .then(async () => {
+    if (simulateLicenseExpiration || simulateUnavailableTracks) {
+      const count = localLicenseTerms.startExpirationSimulation();
+      if (simulateUnavailableTracks) console.warn('[LOCAL V1 TEST] Morceau indisponible simulé. Pour arrêter : LOCAL_V1_SIMULATE_UNAVAILABLE_TRACK=false.');
+      if (simulateLicenseExpiration) console.warn(`[LOCAL V1 TEST] Expiration simulée : ${count} acquisition(s) limitée(s) existante(s). Les renouvellements payés restent actifs jusqu'au redémarrage. Désactiver LOCAL_V1_SIMULATE_LICENSE_EXPIRATION après le test.`);
+    }
     const legacyResult = await licenseProtection.migrateLegacyDownloads({
       rootUsers: readJsonArray(usersPath),
       packs: readJsonArray(packsPath),
@@ -1452,6 +1489,7 @@ registerHumanCreationReviewRoutes({
   packsPath,
   environment: "local",
   localEvidenceDir: path.join(__dirname, "data", "moderation-evidence"),
+  licenseReviewForPack: pack => localLicenseReview.enabled(commercialPolicy) ? localLicenseReview.reviewForPack(pack) : null,
 });
 
 registerAutoPlaylistRoutes(app, {
@@ -1485,7 +1523,7 @@ registerOrganicVisibility({
       )
       .filter(
         (pack) =>
-          commercialPolicy.storeEnabled ||
+          commercialPolicy.paymentsActive ||
           String(pack?.contentType || "audio").toLowerCase() === "audio",
       )
       .map((pack) => enrichLocalPublicCataloguePack(pack, catalogueContext));
@@ -1508,13 +1546,24 @@ function normalizePseudo(pseudo) {
 function validateNewAccountFields(profile) {
   const fieldErrors = {};
   const password = String(profile.password || "");
+  const mail = String(profile.mail ?? "").trim();
+  const phone = String(profile.phone ?? "");
 
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    fieldErrors.password = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`;
-  } else if (password.length > PASSWORD_MAX_LENGTH) {
-    fieldErrors.password = `Le mot de passe ne peut pas dépasser ${PASSWORD_MAX_LENGTH} caractères.`;
+  if (profile.password !== undefined) {
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      fieldErrors.password = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`;
+    } else if (password.length > PASSWORD_MAX_LENGTH) {
+      fieldErrors.password = `Le mot de passe ne peut pas dépasser ${PASSWORD_MAX_LENGTH} caractères.`;
+    } else if (!/[0-9]/.test(password)) {
+      fieldErrors.password = "Le mot de passe doit contenir au moins un chiffre.";
+    }
   }
-
+  if (profile.mail !== undefined && !/^[^\s@]+@[^\s@]+$/.test(mail)) {
+    fieldErrors.mail = "Saisis une adresse e-mail valide, avec un @.";
+  }
+  if (phone && !/^[0-9]+$/.test(phone)) {
+    fieldErrors.phone = "Saisis uniquement des chiffres, sans espaces.";
+  }
   return fieldErrors;
 }
 
@@ -1657,9 +1706,10 @@ app.post("/api/account-security/send-code", async (req, res) => {
       purpose = "register",
       userId = "",
     } = req.body || {};
+    if (purpose === "ban-appeal") return res.status(400).json({ success: false, message: "Utilisez le formulaire de contestation." });
     const users = JSON.parse(fs.readFileSync(usersPath, "utf8"));
     const fieldErrors = {
-      ...validateNewAccountFields({ password }),
+      ...validateNewAccountFields({ mail, password, phone }),
       ...collectLocalDuplicateErrors(users, { mail, pseudo, password, phone }),
     };
 
@@ -1799,7 +1849,7 @@ app.post("/api/register", upload.any(), async (req, res) => {
     const normalizedMail = profile.mail?.trim().toLowerCase();
 
     const normalizedPseudo = normalizePseudo(profile.pseudo);
-    const fieldErrors = validateNewAccountFields(profile);
+    const fieldErrors = validateNewAccountFields({ ...profile, mail: profile.mail ?? '', password: profile.password ?? '' });
 
     const mailAlreadyUsed = users.some((rootUser) =>
       rootUser.accounts?.some(
@@ -2059,7 +2109,7 @@ app.post("/api/accounts", upload.any(), async (req, res) => {
     const normalizedMail = profile.mail?.trim().toLowerCase();
 
     const normalizedPseudo = normalizePseudo(profile.pseudo);
-    const fieldErrors = validateNewAccountFields(profile);
+    const fieldErrors = validateNewAccountFields({ ...profile, mail: profile.mail ?? '', password: profile.password ?? '' });
 
     const mailAlreadyUsed = users.some((currentRootUser) =>
       currentRootUser.accounts?.some(
@@ -2274,6 +2324,37 @@ app.get("/api/profile/:id", (req, res) => {
   }
 });
 
+
+/* Separate from the Pre-V1 notices: claim once for the signed-in LOCAL account. */
+app.post("/api/account/v1-launch-notice", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (commercialPolicy.environment !== "local" || commercialPolicy.mode !== "COMMERCIAL") {
+    return res.status(404).json({ success: false });
+  }
+  const accountId = req.sonaraIdentity?.accountId;
+  if (!accountId) return res.status(401).json({ success: false, code: "AUTH_REQUIRED" });
+
+  try {
+    const found = findRootAndAccountById(accountId);
+    if (!found) return res.status(404).json({ success: false });
+
+    const version = "V1_LAUNCH_1";
+    const role = String(found.account.role || "").trim().toLowerCase();
+    const audience = ["artist", "both"].includes(role) ? "artist" : "user";
+    if (found.account.lastSeenV1LaunchNotice === version) {
+      return res.json({ success: true, version, audience, show: false });
+    }
+
+    // Synchronous read/check/write, updating only the authenticated account's marker.
+    found.account.lastSeenV1LaunchNotice = version;
+    writeJsonArray(usersPath, found.users);
+    return res.json({ success: true, version, audience, show: true });
+  } catch (error) {
+    console.error("Notice de lancement V1 :", error.message);
+    return res.status(500).json({ success: false });
+  }
+});
+
 app.get("/api/profile/:id/announcements", (req, res) => {
   try {
     const users = JSON.parse(fs.readFileSync(usersPath, "utf8"));
@@ -2380,6 +2461,32 @@ app.patch("/api/profile/:id/announcements", (req, res) => {
    VÉRIFICATION CONNEXION EN DIRECT
 ========================= */
 
+function localBanAppealState(account, appeals, now = Date.now()) {
+  const deadline = account.banAppealUntil || null;
+  const accountId = String(account.accountId || account.id || "");
+  const decision = appeals.find(item =>
+    String(item.accountId) === accountId && item.decisionType === "ban" &&
+    (!deadline || item.banAppealUntil === deadline)
+  );
+  const timestamp = Date.parse(deadline);
+  const expired = Number.isFinite(timestamp) && now >= timestamp;
+  const submitted = decision?.appealSubmitted === true &&
+    (!deadline || Date.parse(decision.submittedAt) < timestamp);
+  return { deadline, decision, expired, locked: expired && !submitted };
+}
+
+function refuseBannedLogin(res, account, { includeReason = false } = {}) {
+  let banReason;
+  if (includeReason && isPermanentlyBanned(account)) {
+    const { decision } = localBanAppealState(account, readJsonArray(moderationAppealsPath));
+    const currentBan = (Array.isArray(account.moderationHistory) ? account.moderationHistory : [])
+      .find(entry => entry?.action === "ban" && entry.createdAt === account.bannedAt);
+    const reason = currentBan?.reason || decision?.initialReason;
+    if (typeof reason === "string") banReason = reason.trim().slice(0, 2000) || undefined;
+  }
+  return res.status(403).json({ success: false, code: "ACCOUNT_BANNED", appealUntil: account?.banAppealUntil || null, ...(banReason ? { banReason } : {}), error: "Ce compte a été banni définitivement de Sonara Pack." });
+}
+
 app.post("/api/login/live-check", (req, res) => {
   try {
     const { mail, password, phone } = req.body || {};
@@ -2394,6 +2501,8 @@ app.post("/api/login/live-check", (req, res) => {
       );
       if (matchedAccount) break;
     }
+
+    if (isPermanentlyBanned(matchedAccount) && typeof password === "string" && password.length >= 8 && verifyPassword(password, matchedAccount.password)) return refuseBannedLogin(res, matchedAccount, { includeReason: true });
 
     return res.json({
       success: true,
@@ -2425,6 +2534,19 @@ app.post("/api/login/live-check", (req, res) => {
    CODE DE VÉRIFICATION CONNEXION
 ========================= */
 
+const { registerLocalPasswordReset, wasPasswordUsed, changeLocalPassword } = require("./backend/features/auth/local-password-reset");
+registerLocalPasswordReset(app, {
+  readUsers: () => JSON.parse(fs.readFileSync(usersPath, "utf8")),
+  writeUsers: (users) => writeJsonArray(usersPath, users),
+  sendCode: (mail, code) => transporter.sendMail({
+    from: "Sonara Pack <luca.dida17@gmail.com>",
+    to: mail,
+    subject: "Code de réinitialisation Sonara Pack",
+    text: "Votre code de réinitialisation Sonara Pack : " + code +
+      "\nIl expire dans 10 minutes. Si vous n'avez rien demandé, ignorez cet e-mail.",
+  }),
+});
+
 app.post("/api/login/send-code", async (req, res) => {
   try {
     cleanupVerificationStores();
@@ -2442,21 +2564,21 @@ app.post("/api/login/send-code", async (req, res) => {
     }
 
     const users = JSON.parse(fs.readFileSync(usersPath, "utf8"));
-    const accountExists = users.some((rootUser) =>
-      rootUser.accounts?.some(
+    const loginAccount = users.flatMap(root => root.accounts || []).find(
         (account) =>
           normalizeMail(account.mail) === normalizedMail &&
           verifyPassword(password, account.password) &&
           normalizeLoginPhone(account.phone) === normalizedPhone,
-      ),
     );
 
-    if (!accountExists) {
+    if (!loginAccount) {
       return res.status(403).json({
         success: false,
         error: "Les informations de connexion sont incorrectes.",
       });
     }
+
+    if (isPermanentlyBanned(loginAccount)) return refuseBannedLogin(res, loginAccount, { includeReason: true });
 
     const code = createVerificationCode();
     const key = createVerificationKey(normalizedMail, "login");
@@ -2541,6 +2663,8 @@ app.post("/api/login", (req, res) => {
         error: "Les informations de connexion sont incorrectes.",
       });
     }
+
+    if (isPermanentlyBanned(account)) return refuseBannedLogin(res, account);
 
     const legacyArtistBlocked =
       String(account.role || "").toLowerCase() === "both" &&
@@ -2635,6 +2759,7 @@ app.post("/api/accounts/switch", (req, res) => {
       });
     }
 
+    if (isPermanentlyBanned(targetAccount)) return refuseBannedLogin(res, targetAccount);
     const profile = sanitizeAccount(targetAccount, rootUser.id);
 
     let redirectTo = "/home.html";
@@ -2688,6 +2813,7 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
       });
     }
 
+    if (isPermanentlyBanned(targetAccount)) return refuseBannedLogin(res, targetAccount);
     const code = createVerificationCode();
     const key = createVerificationKey(normalizedMail, "login-existing");
 
@@ -2767,6 +2893,8 @@ app.post("/api/accounts/login", (req, res) => {
         error: "Les informations de connexion sont incorrectes.",
       });
     }
+
+    if (isPermanentlyBanned(account)) return refuseBannedLogin(res, account);
 
     const returnedAccount = sanitizeAccount(account, rootUser.id);
 
@@ -3216,6 +3344,7 @@ app.patch("/api/users/:id/status", requireFounderKey, (req, res) => {
       });
     }
 
+    if (isPermanentlyBanned(account)) return res.status(409).json({ success: false, message: "Utilisez le contrôle du bannissement dans Founder." });
     const moderatedAt = new Date().toISOString();
 
     if (status === "rejected" && !account.originalRole) {
@@ -3538,7 +3667,14 @@ app.patch("/api/account/password", async (req, res) => {
       });
     }
 
-    account.password = hashPassword(newPassword);
+    if (wasPasswordUsed(newPassword, account)) {
+      return res.status(400).json({
+        success: false,
+        reason: "PASSWORD_REUSED",
+        message: "Ce mot de passe a déjà été utilisé. Choisissez-en un nouveau.",
+      });
+    }
+    changeLocalPassword(account, newPassword);
     account.authSessions = [];
 
     const founderSync = queueFounderAccountSync({
@@ -3948,7 +4084,7 @@ async function buildCreatorPackOverviewLocal(
     };
 
     return {
-      ...pack,
+      ...licenseScope.projectPack(pack, commercialPolicy),
       license: normalizePackLicense(pack.license),
       licenseSummary: licenseModerationSummary(pack),
       trackCount: Array.isArray(pack.tracks) ? pack.tracks.length : 0,
@@ -4022,66 +4158,110 @@ app.get("/api/creator/packs/:accountId", async (req, res) => {
   }
 });
 
-// Pre-V1 — a change of preview timing is a metadata update, never a new moderation.
-app.patch("/api/creator/packs/:id/preview", (req, res) => {
+// Durations are commercial offers, not separate legal licenses. Changes only affect future purchases.
+app.patch("/api/creator/packs/:id/license-duration", (req,res) => {
   try {
-    const accountId = String(req.body?.accountId || "");
-    if (!req.sonaraIdentity || req.sonaraIdentity.accountId !== accountId) {
-      return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
-    }
-    const packs = readJsonArray(packsPath);
-    const pack = packs.find(p => String(p.id) === String(req.params.id));
-    if (!pack) return res.status(404).json({success:false,message:"Pack introuvable."});
-    if (!creatorPackBelongsTo(pack, accountId) || isPackHiddenByModeration(pack)) {
-      return res.status(403).json({success:false,message:"Accès refusé."});
-    }
-    if (String(pack.contentType || "audio").toLowerCase() !== "audio") {
-      return res.status(400).json({success:false,message:"Ce pack ne contient pas de previews audio."});
-    }
-    const track = (pack.tracks || []).find(t => String(t.id) === String(req.body?.trackId));
-    if (!track) return res.status(404).json({success:false,message:"Son introuvable."});
-    const mode = String(req.body?.previewMode || "");
-    if (!["auto", "manual"].includes(mode)) return res.status(400).json({success:false,message:"Mode de preview invalide."});
-    if (mode === "manual") {
-      track.previewStart = validatePreviewStart(req.body?.previewStart, track.audioDuration || track.duration);
-      track.previewChosenBy = "artist";
-    } else {
-      // Preserve the analyzed automatic proposal even after a moderator's choice.
-      track.previewStart = Math.max(0, Number(track.previewAutoStart ?? track.previewStart) || 0);
-      track.previewChosenBy = "system";
-    }
-    track.previewMode = mode;
-    track.previewDuration = Math.min(30, Math.max(1, Number(track.audioDuration || track.duration) || 30));
-    track.previewFadeIn = 5;
-    track.previewFadeOut = 5;
-    const now = new Date().toISOString();
-    pack.updatedAt = now;
-    track.previewUpdatedAt = now;
-    writeJsonArray(packsPath, packs);
-    return res.json({success:true,preview:{id:track.id,previewStart:track.previewStart,previewDuration:track.previewDuration,previewMode:mode,previewChosenBy:track.previewChosenBy},moderationRequired:false});
-  } catch (err) {
-    return res.status(err instanceof RangeError ? 400 : 500).json({success:false,message:err instanceof RangeError ? err.message : "Impossible de sauvegarder la preview."});
+    const accountId=String(req.body?.accountId || "");
+    if (!req.sonaraIdentity || req.sonaraIdentity.accountId !== accountId) return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
+    const packs=readJsonArray(packsPath), pack=packs.find(p=>String(p.id)===String(req.params.id));
+    if(!pack||!creatorPackBelongsTo(pack,accountId)||isPackHiddenByModeration(pack)) return res.status(404).json({success:false,code:"PACK_NOT_FOUND"});
+    if(!licenseTerms.enabled(commercialPolicy,pack)) return res.status(403).json({success:false,code:"V1_FEATURE_LOCKED"});
+    if(!req.body?.terms) return res.status(422).json({success:false,code:"LICENSE_DURATION_INVALID"});
+    pack.localV1LicenseTerms=licenseTerms.normalizeTerms(req.body.terms,pack.tracks||[]);
+    pack.updatedAt=new Date().toISOString();
+    writeJsonArray(packsPath,packs);
+    return res.json({success:true,terms:pack.localV1LicenseTerms});
+  } catch(error) { return res.status(error.code==='LICENSE_DURATION_INVALID'?422:500).json({success:false,code:error.code||'LICENSE_DURATION_ERROR',message:error.message}); }
+});
+app.get("/api/account/license-durations", (req,res) => {
+  try {
+    if(!req.sonaraIdentity) return res.status(401).json({success:false,code:"AUTH_REQUIRED"});
+    if(!localLicenseTerms) return res.json({success:true,enabled:false,items:[]});
+    const account=findRootAndAccountById(req.sonaraIdentity.accountId)?.account;
+    if(!account) return res.status(404).json({success:false,code:"ACCOUNT_NOT_FOUND"});
+    const packs=readJsonArray(packsPath).filter(p=>licenseTerms.enabled(commercialPolicy,p));
+    res.set('Cache-Control','private, no-store');
+    return res.json({success:true,enabled:true,items:localLicenseTerms.statuses(account,packs,Date.now(),commercialPolicy)});
+  } catch(error){console.error('Lecture durées LOCAL :',error.message);return res.status(503).json({success:false,code:'LICENSE_DURATION_UNAVAILABLE'});}
+});
+
+// Public by exact code only. The LOCAL network guard still applies.
+let verifyWindow = 0;
+const verifyRequests = new Map();
+let verifyTotal = 0;
+app.post("/api/licenses/verify", (req, res) => {
+  res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" });
+  if (!localV1EvidenceStore) return res.status(404).json({ outcome: "unavailable" });
+  const now = Date.now();
+  if (now >= verifyWindow) {
+    verifyWindow = now + 60_000;
+    verifyTotal = 0;
+    verifyRequests.clear();
+  }
+  const ip = req.socket.remoteAddress || "";
+  const count = verifyRequests.get(ip) || 0;
+  if (count >= 20 || verifyTotal >= 60) {
+    res.set("Retry-After", String(Math.max(1, Math.ceil((verifyWindow - now) / 1000))));
+    return res.status(429).json({ outcome: "rate_limited" });
+  }
+  verifyRequests.set(ip, count + 1);
+  verifyTotal++;
+  try {
+    const verify = require("./backend/features/licenses/local-v1-license-verify");
+    const result = verify.publicVerification(localV1EvidenceStore, req.body?.code, now,
+      packId => readJsonArray(packsPath).find(pack => String(pack.id) === String(packId)));
+    return res.status({ found: 200, invalid: 400, not_found: 404 }[result.outcome]).json(result);
+  } catch {
+    return res.status(503).json({ outcome: "unavailable" });
   }
 });
 
-// Creator may audition any valid 30s window without exposing the original file.
-app.post("/api/creator/packs/:id/preview-listen", async (req, res) => {
-  const workspace = createPreviewWorkspace();
+const channelLink = require("./backend/features/licenses/local-v1-channel-link");
+channelLink.mountLocalChannelLink(app, localV1EvidenceStore);
+require("./backend/features/licenses/local-v1-channel-verification").mountChannelVerification(
+  app, localV1EvidenceStore, { origins: allowedOrigins }
+);
+
+app.get("/api/creator/packs/:packId/licensed-channels", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!localV1EvidenceStore) return res.status(404).json({ success: false, code: "V1_FEATURE_LOCKED" });
+  const accountId = req.sonaraIdentity?.accountId;
+  if (!accountId) return res.status(401).json({ success: false, code: "AUTH_REQUIRED" });
   try {
-    const accountId = String(req.body?.accountId || "");
-    if (!req.sonaraIdentity || req.sonaraIdentity.accountId !== accountId) return res.status(403).json({success:false});
-    const pack = readJsonArray(packsPath).find(p => String(p.id) === String(req.params.id));
-    if (!pack || !creatorPackBelongsTo(pack, accountId) || isPackHiddenByModeration(pack)) return res.status(404).json({success:false});
-    const track = (pack.tracks || []).find(t => String(t.id) === String(req.body?.trackId));
-    if (!track?.audioName) return res.status(404).json({success:false});
-    const start = validatePreviewStart(req.body?.previewStart, track.audioDuration || track.duration);
-    const pathToAudio = path.join(__dirname, "uploads", path.basename(String(track.audioName)));
-    await renderAudioPreview({inputPath:pathToAudio,outputPath:workspace.outputPath,start,duration:Math.min(30,Number(track.audioDuration || track.duration) || 30)});
-    res.setHeader("Cache-Control","private, no-store");
-    return res.sendFile(workspace.outputPath, error => { workspace.cleanup(); if(error && !res.headersSent) res.status(500).end(); });
-  } catch (err) {
-    workspace.cleanup();
-    return res.status(err instanceof RangeError ? 400 : 503).json({success:false,message:err instanceof RangeError ? err.message : "Extrait d'écoute indisponible."});
+    const packId = String(req.params.packId || "");
+    if (!packId || packId.length > 180) return res.status(404).json({ success: false, code: "PACK_NOT_FOUND" });
+    const pack = readJsonArray(packsPath).find(pack => String(pack.id) === packId);
+    if (!pack || !creatorPackBelongsTo(pack, accountId))
+      return res.status(404).json({ success: false, code: "PACK_NOT_FOUND" });
+    const channels = channelLink.artistChannels(localV1EvidenceStore, accountId, packId);
+    return res.json({ success: true, channels });
+  } catch {
+    return res.status(503).json({ success: false, code: "LICENSE_CHANNEL_UNAVAILABLE" });
+  }
+});
+
+app.post("/api/account/license-certificates/:packId", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  if (!localV1EvidenceStore) return res.json({success: true, enabled: false, items: []});
+  const accountId = req.sonaraIdentity?.accountId;
+  if (!accountId) return res.status(401).json({success: false, code: "AUTH_REQUIRED"});
+  const account = findRootAndAccountById(accountId)?.account;
+  if (!account) {
+    return res.status(404).json({success: false, code: "ACCOUNT_NOT_FOUND"});
+  }
+  try {
+    const verify = require("./backend/features/licenses/local-v1-license-verify");
+    const packs = new Map(readJsonArray(packsPath).map(pack => [String(pack.id), pack]));
+    const packId = String(req.params.packId || "").trim();
+    if (!packId || packId.length > 180) return res.status(400).json({success: false, code: "PACK_INVALID"});
+    const certificates = verify.listOrIssue(localV1EvidenceStore, accountId, packs, packId, account);
+    const items = verify.libraryCertificates(certificates, packs.get(packId));
+    const channels = channelLink.listForCertificates(localV1EvidenceStore, accountId, items.map(item => item.current.reference));
+    for (const { current } of items) current.channels = channels.get(current.reference) || [];
+    return res.json({success: true, enabled: true, items});
+  } catch (error) {
+    console.error("Sonara Verify LOCAL :", error.message);
+    return res.status(503).json({success: false, code: "LICENSE_CERTIFICATE_UNAVAILABLE"});
   }
 });
 
@@ -4103,8 +4283,8 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
       });
     }
 
-    const packs = readJsonArray(packsPath);
-    const index = packs.findIndex((pack) => String(pack.id) === packId);
+    let packs = readJsonArray(packsPath);
+    let index = packs.findIndex((pack) => String(pack.id) === packId);
 
     if (index < 0) {
       return res
@@ -4112,7 +4292,7 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
         .json({ success: false, message: "Pack introuvable." });
     }
 
-    const pack = packs[index];
+    let pack = packs[index];
     if (isPackHiddenByModeration(pack)) {
       return res.status(403).json({
         success: false,
@@ -4130,11 +4310,14 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
     if (!commercialPolicy.canAccessContentType(pack?.contentType)) {
       return res.status(403).json({
         success: false,
-        code: "V2_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V2.",
+        code: "V1_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V1.",
       });
     }
 
+    const reviewEnabled = localLicenseReview.enabled(commercialPolicy);
+    const assessment = reviewEnabled ? localLicenseReview.assessLicense(submittedLicense) : null;
+    if (assessment && !assessment.valid) return res.status(422).json({ success: false, code: "LICENSE_CONTRADICTION", issues: assessment.issues, message: localLicenseReview.REVIEW_ERROR });
     const now = new Date().toISOString();
     const hadStoredLicense = Boolean(
       pack.license && typeof pack.license === "object",
@@ -4147,10 +4330,20 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
     });
 
     if (!update.changed) {
+      if (reviewEnabled && pack.localV1LicenseReview?.scope === "update") {
+        // Saving the currently active version explicitly cancels a proposed change.
+        const cancelled = pack.localV1LicenseReview;
+        delete pack.localV1LicenseReview;
+        pack.requiresLicenseReview = false;
+        pack.updatedAt = now;
+        writeJsonArray(packsPath, packs);
+        await licenseProtection.audit("LICENSE_REVIEW_CANCELLED", { packId, artistId: accountId, reviewId: cancelled.id, licenseReviewHash: cancelled.hash, createdAt: now });
+        clearLocalLicenseReviewNotifications(packId);
+      }
       return res.json({
         success: true,
         changed: false,
-        moderationRequired: false,
+        moderationRequired: Boolean(reviewEnabled && localLicenseReview.reviewForPack(pack)),
         message: "La licence est déjà à jour.",
         pack: {
           ...pack,
@@ -4159,11 +4352,38 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
       });
     }
 
+    if (assessment?.requiresLicenseReview && String(pack.status).toLowerCase() === "approved") {
+      // Keep the published license and its current sales/downloads unchanged until explicit review.
+      const existing = pack.localV1LicenseReview;
+      if (existing?.scope === "update" && localLicenseReview.sameTerms(existing.license, update.license)) {
+        return res.json({success:true, changed:false, moderationRequired:true, message:localLicenseReview.REVIEW_PENDING, pack});
+      }
+      const review = localLicenseReview.makeReview(update.license, "update", now);
+      review.baseHash = localLicenseReview.digest(pack.license);
+      pack.localV1LicenseReview = review;
+      pack.requiresLicenseReview = true;
+      pack.updatedAt = now;
+      writeJsonArray(packsPath, packs);
+      await licenseProtection.audit("LICENSE_REVIEW_REQUESTED", {artistId:accountId, packId, reviewId:review.id, licenseReviewHash:review.hash, createdAt:now});
+      try {
+        clearLocalLicenseReviewNotifications(packId);
+        createLocalFounderNotification({type:"pack",title:"Licence personnalisée à vérifier",message:`${pack.title || "Pack"} — licence v${review.license.version}`,entityId:packId,entityType:"pack",environment:"local"});
+      } catch (error) { console.error("Notification de revue licence LOCAL :", error.message); }
+      return res.json({success:true,changed:true,moderationRequired:true,message:localLicenseReview.REVIEW_PENDING,pack});
+    }
+
     if (hadStoredLicense) {
       await licenseProtection.archiveLicense(
         { ...pack, license: pack.license },
         now,
       );
+      if (reviewEnabled) {
+        const original = pack;
+        packs = readJsonArray(packsPath);
+        index = packs.findIndex(item => String(item.id) === packId);
+        pack = packs[index];
+        if (!pack || JSON.stringify(pack) !== JSON.stringify(original)) return res.status(409).json({success:false,code:"LICENSE_REVIEW_STALE",message:localLicenseReview.REVIEW_STALE});
+      }
       pack.licenseHistory = appendPackLicenseHistory(
         pack.licenseHistory,
         pack.license,
@@ -4174,8 +4394,15 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
     }
 
     pack.license = update.license;
+    if (reviewEnabled) {
+      delete pack.localV1LicenseReview;
+      delete pack.localV1LicenseReviewDecision;
+      pack.requiresLicenseReview = assessment.requiresLicenseReview;
+      if (assessment.requiresLicenseReview) pack.localV1LicenseReview = localLicenseReview.makeReview(update.license, "publication", now);
+    }
     pack.licenseUpdatedAt = now;
     pack.updatedAt = now;
+    if (reviewEnabled) clearLocalLicenseReviewNotifications(packId);
 
     // Un pack déjà publié reste publié : seule sa licence courante change.
     // Un pack encore en modération reste dans sa modération initiale.
@@ -4196,8 +4423,8 @@ app.patch("/api/creator/packs/:id/license", async (req, res) => {
     return res.json({
       success: true,
       changed: true,
-      moderationRequired: false,
-      message: "Licence enregistrée et mise à jour côté acheteur.",
+      moderationRequired: Boolean(assessment?.requiresLicenseReview),
+      message: assessment?.requiresLicenseReview ? localLicenseReview.REVIEW_PENDING : "Licence enregistrée et mise à jour côté acheteur.",
       pack: {
         ...pack,
         license: normalizePackLicense(pack.license),
@@ -4260,19 +4487,13 @@ app.patch(
       if (!commercialPolicy.canAccessContentType(pack?.contentType)) {
         return res.status(403).json({
           success: false,
-          code: "V2_FEATURE_LOCKED",
+          code: "V1_FEATURE_LOCKED",
           message:
-            "Cette ressource sera disponible lors du lancement de la V2.",
+            "Cette ressource sera disponible lors du lancement de la V1.",
         });
       }
       const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
-      const newRecording = (Array.isArray(req.files) ? req.files : []).some(file => /^trackAudio_\d+$/.test(file.fieldname));
-      if (newRecording && String(req.body?.rightsDeclarationAccepted || "") !== "true") {
-        return res.status(400).json({ success: false, code: "RIGHTS_REDECLARATION_REQUIRED",
-          message: "Confirme les droits sur les nouveaux fichiers audio avant de les envoyer." });
-      }
       const now = new Date().toISOString();
-      let contentChanged = false;
       let audioVersionsUpdated = 0;
       let requestedTracks = null;
 
@@ -4305,7 +4526,6 @@ app.patch(
             message: "Le titre du pack est invalide.",
           });
         }
-        if (title !== String(pack.title || "")) contentChanged = true;
         pack.title = title;
       }
 
@@ -4337,8 +4557,16 @@ app.patch(
             );
           }
 
-          if (title !== String(track.title || "")) contentChanged = true;
           track.title = title;
+          if (!Object.hasOwn(requestedTrack, "listeningStart") && !Object.hasOwn(requestedTrack, "listeningEnd")) return;
+          const replacing = Array.isArray(req.files) && req.files.some(file => file.fieldname === "trackAudio_" + trackIndex);
+          if (replacing) return; // A new MP3 clears the old timeline.
+          const duration = Number(track.audioDuration) || Number(track.duration);
+          const listening = normalizeListeningBounds(requestedTrack, duration);
+          if (!listening) throw Object.assign(new Error(
+            "Le début et la fin de l’écoute intégrale sont invalides pour le morceau " + (trackIndex + 1) + "."
+          ), { statusCode: 422 });
+          Object.assign(track, listening);
         });
       }
 
@@ -4380,7 +4608,7 @@ app.patch(
 
         const track = tracks[trackIndex];
         const originalFileHash = await hashFileSha256(file.path);
-        const preview = applyCreatorPreview({ previewMode: "auto" }, await analyzeAudioPreview(file.path), track.duration);
+        const preview = await analyzeAudioPreview(file.path);
         replacedAudioNames.push(track.audioName);
         track.audioName = file.filename;
         track.audioVersion =
@@ -4390,13 +4618,8 @@ app.patch(
         track.originalFileHashAlgorithm = "SHA-256";
         track.originalFileHashComputedAt = now;
         track.fingerprintStatus = FINGERPRINT_STATUS;
-        Object.assign(track, preview);
+        Object.assign(track, preview, { listeningStart: 0, listeningEnd: null });
         audioVersionsUpdated += 1;
-        contentChanged = true;
-        pack.rightsDeclarationReviewRequired = true;
-        if (pack.humanModeration && typeof pack.humanModeration === "object") {
-          pack.humanModeration.state = "pending";
-        }
       }
 
       if (audioVersionsUpdated > 0) {
@@ -4454,7 +4677,7 @@ app.patch(
       delete pack.description;
       const previousStatus = String(pack.status || "draft").toLowerCase();
       const moderationRequired =
-        contentChanged && ["approved", "pending"].includes(previousStatus);
+        audioVersionsUpdated > 0 && ["approved", "pending"].includes(previousStatus);
 
       if (moderationRequired) {
         if (previousStatus === "approved") {
@@ -4472,26 +4695,6 @@ app.patch(
         delete pack.moderatedBy;
       }
 
-      if (audioVersionsUpdated > 0) {
-        // L'artiste a explicitement accepté la même déclaration pour les nouveaux fichiers.
-        // La nouvelle empreinte produit un nouvel enregistrement immuable.
-        const declaration = await licenseProtection.recordRightsDeclaration({
-          rootUserId: req.sonaraIdentity?.rootId || null,
-          artistId: accountId,
-          pack: { ...pack, rightsDeclarationAccepted: true },
-          acceptedAt: now
-        });
-        pack.rightsDeclaration = {
-          rightsDeclarationId: declaration.rightsDeclarationId,
-          declarationVersion: declaration.declarationVersion,
-          declarationContentHash: declaration.declarationContentHash,
-          declarationTextHash: declaration.declarationTextHash,
-          artistContractVersion: declaration.artistContractVersion,
-          legalTextStatus: declaration.legalTextStatus,
-          acceptedAt: declaration.acceptedAt
-        };
-        pack.rightsDeclarationReviewRequired = false;
-      }
       pack.updatedAt = now;
       writeJsonArray(packsPath, packs);
       revisionPersisted = true;
@@ -4605,9 +4808,9 @@ app.post("/api/creator/packs/bulk", (req, res) => {
     ) {
       return res.status(403).json({
         success: false,
-        code: "V2_FEATURE_LOCKED",
+        code: "V1_FEATURE_LOCKED",
         message:
-          "Les contenus MIDI et DAW restent verrouillés jusqu’au lancement de la V2.",
+          "Les contenus MIDI et DAW restent verrouillés jusqu’au lancement de la V1.",
       });
     }
 
@@ -4840,7 +5043,10 @@ function enrichLocalPublicCataloguePack(pack, context) {
   });
 
   return {
-    ...humanCreationModeration.publicPackWithoutPrivateEvidence(pack),
+    ...licenseScope.projectPack(
+      humanCreationModeration.publicPackWithoutPrivateEvidence(localLicenseReview.stripReview(pack)),
+      commercialPolicy,
+    ),
     resources: publicResources,
     artistProfile,
     metrics: {
@@ -4888,7 +5094,7 @@ app.get("/api/packs/pending", async (req, res) => {
             ),
       )
       .map((pack) => ({
-        ...humanCreationModeration.publicPackWithoutPrivateEvidence(pack),
+        ...humanCreationModeration.publicPackWithoutPrivateEvidence(licenseScope.projectPack(pack, commercialPolicy)),
         license: normalizePackLicense(pack.license),
       }));
     return res.json(packs);
@@ -4900,7 +5106,6 @@ app.get("/api/packs/pending", async (req, res) => {
 });
 
 app.get("/api/packs", async (req, res) => {
-  const requestedPackId = String(req.query?.packId || "").trim();
   const packs = readJsonArray(packsPath);
   const catalogueContext = buildLocalPublicCatalogueContext();
   const approvedPacks = packs
@@ -4909,10 +5114,9 @@ app.get("/api/packs", async (req, res) => {
         String(pack?.status || "").toLowerCase() === "approved" &&
         !isPackHiddenByModeration(pack),
     )
-    .filter((pack) => !requestedPackId || String(pack.id) === requestedPackId)
     .filter(
       (pack) =>
-        commercialPolicy.storeEnabled ||
+        commercialPolicy.paymentsActive ||
         String(pack?.contentType || "audio").toLowerCase() === "audio",
     )
     .map((pack) => enrichLocalPublicCataloguePack(pack, catalogueContext));
@@ -4921,12 +5125,12 @@ app.get("/api/packs", async (req, res) => {
 });
 
 app.get("/api/packs/:id/resources/:resourceId/midi-preview", (req, res) => {
-  if (!commercialPolicy.storeEnabled) {
+  if (!commercialPolicy.paymentsActive) {
     return res.status(403).json({
       success: false,
-      code: "V2_FEATURE_LOCKED",
+      code: "V1_FEATURE_LOCKED",
       message:
-        "Cette fonctionnalité sera disponible lors du lancement de la V2.",
+        "Cette fonctionnalité sera disponible lors du lancement de la V1.",
     });
   }
 
@@ -5005,7 +5209,6 @@ app.post("/api/packs/:id/preview-analysis", async (req, res) => {
 
     for (const track of tracks) {
       const previewReady =
-        ["artist", "moderator"].includes(String(track.previewChosenBy || "")) ||
         Number.isFinite(Number(track.previewStart)) &&
         Number(track.previewAnalysisVersion || 0) >= PREVIEW_ANALYSIS_VERSION;
 
@@ -5059,6 +5262,8 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       return res.status(validation.status).json({
         success: false,
         message: validation.message,
+        ...(validation.code ? {code:validation.code} : {}),
+        ...(validation.issues ? {issues:validation.issues} : {}),
       });
     }
 
@@ -5074,13 +5279,16 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
     }
 
     if (
-      !commercialPolicy.canAccessContentType(receivedPack.contentType)
+      !commercialPolicy.paymentsActive &&
+      ["midi", "daw"].includes(
+        String(receivedPack.contentType || "audio").toLowerCase(),
+      )
     ) {
       return res.status(403).json({
         success: false,
-        code: "V2_FEATURE_LOCKED",
+        code: "V1_FEATURE_LOCKED",
         message:
-          "Les packs MIDI et projets DAW seront disponibles lors du lancement de la V2.",
+          "Les packs MIDI et projets DAW seront disponibles lors du lancement de la V1.",
       });
     }
 
@@ -5222,10 +5430,16 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
         const trackCoverFile = fileByField.get(`trackCover_${index}`);
         const trackAudioFile = fileByField.get(`trackAudio_${index}`);
         const originalFileHash = await hashFileSha256(trackAudioFile.path);
-        const preview = applyCreatorPreview(track, await analyzeAudioPreview(trackAudioFile.path), track.duration);
+        const preview = await analyzeAudioPreview(trackAudioFile.path);
+        const listening = normalizeListeningBounds(track, Number(preview.audioDuration));
+        if (!listening) return res.status(422).json({
+          success: false,
+          message: "Repères d’écoute intégrale invalides pour le morceau " + (index + 1) + ".",
+        });
 
         preparedTracks.push({
           ...track,
+          ...listening,
           coverPack: usesPackCover
             ? receivedPack.coverPack
             : trackCoverFile.filename,
@@ -5236,7 +5450,6 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
           originalFileHashComputedAt: new Date().toISOString(),
           fingerprintStatus: FINGERPRINT_STATUS,
           ...preview,
-          previewAutoStart: Math.max(0, Number(preview.previewStart) || 0),
         });
       }
     } else {
@@ -5286,7 +5499,6 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
         ? receivedPack.licenseHistory
         : [],
       creationEvidence,
-      rightsReviewRequired: packRequiresRightsReview({ tracks: preparedTracks }),
       humanModeration: {
         state: "pending",
         internalNote: "",
@@ -5302,6 +5514,11 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       createdAt: new Date().toISOString(),
     };
 
+    if (localLicenseReview.enabled(commercialPolicy)) {
+      const assessment = localLicenseReview.assessLicense(newPack.license);
+      newPack.requiresLicenseReview = assessment.requiresLicenseReview;
+      if (assessment.requiresLicenseReview) newPack.localV1LicenseReview = localLicenseReview.makeReview(newPack.license, "publication");
+    }
     const packZipName = `${newPack.id}_pack.zip`;
     const packZipFullPath = path.join(packsZipPath, packZipName);
     createdZipPaths.push(packZipFullPath);
@@ -5359,9 +5576,6 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       rightsDeclarationId: rightsDeclaration.rightsDeclarationId,
       declarationVersion: rightsDeclaration.declarationVersion,
       legalTextStatus: rightsDeclaration.legalTextStatus,
-      declarationContentHash: rightsDeclaration.declarationContentHash,
-      declarationTextHash: rightsDeclaration.declarationTextHash,
-      artistContractVersion: rightsDeclaration.artistContractVersion,
       acceptedAt: rightsDeclaration.acceptedAt,
     };
     const storedPackIndex = packs.findIndex(
@@ -5432,13 +5646,6 @@ app.post("/api/free-download-access", async (req, res) => {
     const { userId, packId, trackId, resourceId, licenseVersion, licenseId } =
       req.body || {};
 
-    if (!req.sonaraIdentity?.accountId || String(req.sonaraIdentity.accountId) !== String(userId || "")) {
-      return res.status(403).json({ success: false, code: "ACCOUNT_FORBIDDEN" });
-    }
-    if (trackId && resourceId) {
-      return res.status(400).json({ success: false, code: "DOWNLOAD_TARGET_INVALID" });
-    }
-
     if (!userId || !packId) {
       return res.status(400).json({
         success: false,
@@ -5462,12 +5669,15 @@ app.post("/api/free-download-access", async (req, res) => {
     }
 
     if (
-      !commercialPolicy.canAccessContentType(pack.contentType)
+      !commercialPolicy.paymentsActive &&
+      ["midi", "daw"].includes(
+        String(pack.contentType || "audio").toLowerCase(),
+      )
     ) {
       return res.status(403).json({
         success: false,
-        code: "V2_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V2.",
+        code: "V1_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V1.",
       });
     }
 
@@ -5655,22 +5865,6 @@ app.post("/api/free-download-access", async (req, res) => {
   }
 });
 
-// Consultation du contrat historique par le seul compte acheteur authentifié.
-// Fonctionne même si le pack a été retiré du catalogue : les preuves sont archivées à part.
-app.get("/api/licenses/mine", async (req, res) => {
-  if (!req.sonaraIdentity?.accountId) {
-    return res.status(401).json({ success: false, code: "AUTH_REQUIRED" });
-  }
-  try {
-    res.setHeader("Cache-Control", "private, no-store");
-    const licenses = await licenseProtection.acceptedLicensesForAccount(req.sonaraIdentity.accountId);
-    return res.json({ success: true, licenses });
-  } catch (error) {
-    console.error("Historique des licences indisponible :", error?.message || error);
-    return res.status(500).json({ success: false, message: "Impossible de consulter les licences historiques." });
-  }
-});
-
 app.post("/api/downloads/prepare", async (req, res) => {
   try {
     const userId = String(req.body?.userId || "").trim();
@@ -5678,13 +5872,6 @@ app.post("/api/downloads/prepare", async (req, res) => {
     const trackId = String(req.body?.trackId || "").trim();
     const resourceId = String(req.body?.resourceId || "").trim();
     const acceptanceId = String(req.body?.acceptanceId || "").trim();
-
-    if (!req.sonaraIdentity?.accountId || String(req.sonaraIdentity.accountId) !== String(userId || "")) {
-      return res.status(403).json({ success: false, code: "ACCOUNT_FORBIDDEN" });
-    }
-    if (trackId && resourceId) {
-      return res.status(400).json({ success: false, code: "DOWNLOAD_TARGET_INVALID" });
-    }
 
     if (!userId || !packId) {
       return res
@@ -5731,10 +5918,6 @@ app.post("/api/downloads/prepare", async (req, res) => {
         .status(404)
         .json({ success: false, message: "Pack introuvable." });
 
-    if (!commercialPolicy.canAccessContentType(pack.contentType)) {
-      return res.status(403).json({ success: false, code: "V2_FEATURE_LOCKED" });
-    }
-
     const ownsPack =
       Array.isArray(account.downloadedPacks) &&
       account.downloadedPacks.some((id) => String(id) === packId);
@@ -5773,13 +5956,26 @@ app.post("/api/downloads/prepare", async (req, res) => {
         .json({ success: false, message: "Ressource introuvable." });
     }
 
+    let paidGrant=null, historicalAcceptanceId=acceptanceId||null, skipLatestAcceptance=false;
+    if(localLicenseTerms && licenseTerms.enabled(commercialPolicy,pack) && !resourceId){
+      const accountId=String(account.accountId||account.id||userId);
+      if(historicalAcceptanceId && localLicenseTerms.isTimedAcceptance(historicalAcceptanceId)) {
+        paidGrant=localLicenseTerms.getGrantForAcceptance(accountId,historicalAcceptanceId);
+        if(!paidGrant) return res.status(403).json({success:false,code:'LICENSE_PAYMENT_REQUIRED',message:'Le paiement de cette licence doit être confirmé.'});
+      } else if(!historicalAcceptanceId) {
+        paidGrant=localLicenseTerms.actualStatus(account,packId,trackId).grant||null;
+        if(paidGrant) historicalAcceptanceId=paidGrant.acceptanceId;
+        else { historicalAcceptanceId=localLicenseTerms.legacyAcceptance(accountId,packId,trackId)?.acceptanceId||null; skipLatestAcceptance=!historicalAcceptanceId; }
+      }
+    }
     const prepared = await licenseProtection.prepareDownload({
       rootUserId: String(result.rootUser?.id || ""),
       accountId: String(account.accountId || account.id || userId),
       pack,
       trackId: trackId || null,
       resourceId: resourceId || null,
-      acceptanceId: acceptanceId || null,
+      acceptanceId: historicalAcceptanceId,
+      paidGrant, skipLatestAcceptance,
       source: acceptanceId ? "initial_download" : "library_redownload",
     });
 
@@ -5838,12 +6034,15 @@ app.get("/api/downloads/file/:token", async (req, res) => {
         .status(404)
         .json({ success: false, message: "Pack introuvable." });
     if (
-      !commercialPolicy.canAccessContentType(pack.contentType)
+      !commercialPolicy.paymentsActive &&
+      ["midi", "daw"].includes(
+        String(pack.contentType || "audio").toLowerCase(),
+      )
     ) {
       return res.status(403).json({
         success: false,
-        code: "V2_FEATURE_LOCKED",
-        message: "Cette ressource sera disponible lors du lancement de la V2.",
+        code: "V1_FEATURE_LOCKED",
+        message: "Cette ressource sera disponible lors du lancement de la V1.",
       });
     }
 
@@ -5940,13 +6139,22 @@ async function fulfillPaidStripeCheckout(session) {
     throw new Error("Métadonnées Stripe incomplètes.");
   }
 
-  const result = await findRootAndAccountById(userId);
-  const account = result?.account;
-
-  if (!account) {
-    throw new Error("Compte acheteur introuvable.");
+  let result = await findRootAndAccountById(userId);
+  let account = result?.account;
+  if (!account) throw new Error("Compte acheteur introuvable.");
+  if (metadata.sonaraLicenseTerm) {
+    if(!localLicenseTerms || session.livemode!==false) throw new Error('Droits à durée limitée réservés au LOCAL V1 Stripe TEST.');
+    // Stripe's session.created is checkout creation, not the actual payment time.
+    const intentId=typeof session.payment_intent==='string'?session.payment_intent:session.payment_intent?.id;
+    if(!intentId) throw new Error('PaymentIntent Stripe absent.');
+    const intent=await stripe.paymentIntents.retrieve(intentId,{expand:['latest_charge']});
+    const charge=intent.latest_charge;
+    if(intent.status!=='succeeded'||intent.livemode!==false||!charge||typeof charge!=='object'||charge.paid!==true||charge.livemode!==false||!Number.isFinite(charge.created)) throw new Error('Date de paiement Stripe TEST non confirmée.');
+    const paidAt=new Date(charge.created*1000).toISOString();
+    localLicenseTerms.grant({session,account:findRootAndAccountById(userId)?.account||account,paidAt});
+    result=findRootAndAccountById(userId); account=result?.account;
+    if(!account) throw new Error('Compte acheteur introuvable.');
   }
-
   let acquisitionAdded = false;
 
   if (purchaseType === "track") {
@@ -6002,6 +6210,7 @@ async function fulfillPaidStripeCheckout(session) {
   };
 
   await saveAccountState(result.rootUser, account);
+  if(metadata.sonaraTermReservationId && localLicenseTerms) await localLicenseTerms.close(metadata.sonaraTermReservationId,"paid");
 
   return {
     account,
@@ -6043,15 +6252,6 @@ app.post("/api/stripe/confirm-checkout-session", async (req, res) => {
       });
     }
 
-    if (req.body?.packId && ["packId", "trackId", "resourceId"].some(field =>
-      String(req.body[field] || "") !== String(session.metadata?.[field] || "")
-    )) {
-      return res.status(403).json({ success: false, code: "CHECKOUT_TARGET_MISMATCH" });
-    }
-    if (session.payment_status !== "paid") {
-      return res.status(403).json({ success: false, code: "PAYMENT_REQUIRED" });
-    }
-
     await founderFinance.assertCheckoutEnvironment(session);
     const fulfilled = await fulfillPaidStripeCheckout(session);
 
@@ -6063,11 +6263,11 @@ app.post("/api/stripe/confirm-checkout-session", async (req, res) => {
     return res.json({
       success: true,
       paymentStatus: session.payment_status,
-      acceptanceId: session.metadata?.licenseAcceptanceId || null,
       purchaseType: fulfilled.purchaseType,
       packId: fulfilled.packId,
       trackId: fulfilled.trackId,
       resourceId: fulfilled.resourceId,
+      ...(session.metadata?.sonaraLicenseTerm ? {acceptanceId:session.metadata.licenseAcceptanceId} : {}),
     });
   } catch (error) {
     console.error("Confirmation Stripe impossible :", error);
@@ -6084,7 +6284,7 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
   console.log("Body reçu :", req.body);
 
   try {
-    const { packId, trackId, resourceId, userId, licenseVersion, licenseId } =
+    const { packId, trackId, resourceId, userId, licenseVersion, licenseId, acceptedDuration } =
       req.body;
 
     console.log("🟢 [2] Données reçues");
@@ -6134,6 +6334,13 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
       });
     }
 
+    if(trackId && resourceId) return res.status(400).json({success:false,code:'INVALID_PURCHASE_SCOPE'});
+    if(trackId && !(pack.tracks||[]).some(t=>String(t.id)===String(trackId))) return res.status(404).json({success:false,error:'Track introuvable.'});
+    const purchaseTerms = !resourceId && licenseTerms.enabled(commercialPolicy,pack) ? licenseTerms.offer(pack,trackId) : null;
+    if(purchaseTerms && !licenseTerms.renewalAvailability(pack,trackId,commercialPolicy))return res.status(409).json({success:false,code:'LICENSE_ITEM_UNAVAILABLE',error:'Ce contenu n’est plus disponible à la vente.'});
+    if(purchaseTerms && (acceptedDuration !== undefined ? acceptedDuration !== purchaseTerms.term : purchaseTerms.term !== 'perpetual')) {
+      return res.status(409).json({success:false,code:'LICENSE_DURATION_CHANGED',error:'La durée de la licence a changé. Rechargez le pack et acceptez les conditions actuelles.'});
+    }
     const currentLicenseMetadata = licenseMetadata(pack);
     const acceptedLicenseVersion = String(licenseVersion || "").trim();
     const acceptedLicenseId = String(licenseId || "").trim();
@@ -6160,6 +6367,8 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
 
     const buyerResult = await findRootAndAccountById(userId);
     const buyer = buyerResult?.account;
+    if (purchaseTerms && (!req.sonaraIdentity || String(req.sonaraIdentity.accountId)!==String(userId))) return res.status(403).json({success:false,code:'ACCOUNT_FORBIDDEN'});
+    if(purchaseTerms && buyer && localLicenseTerms.isSimulatedUnavailableTrack(buyer,packId,trackId))return res.status(409).json({success:false,code:'LICENSE_ITEM_UNAVAILABLE',error:'Ce contenu n’est plus disponible à la vente.'});
 
     if (!buyer) {
       return res.status(404).json({ error: "Compte acheteur introuvable." });
@@ -6192,7 +6401,24 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
         : Array.isArray(buyer.downloadedPacks) &&
           buyer.downloadedPacks.some((id) => String(id) === String(packId));
 
-    if (alreadyOwned) {
+    if(purchaseTerms) {
+      for(const pending of localLicenseTerms.pending(userId,packId)) {
+        if(!pending.sessionId) return res.status(409).json({success:false,code:'LICENSE_CHECKOUT_PENDING',error:'Une création de paiement est en cours ou doit être vérifiée dans Stripe TEST.'});
+        const existing=await stripe.checkout.sessions.retrieve(pending.sessionId);
+        if(existing.payment_status==='paid') {
+          await founderFinance.assertCheckoutEnvironment(existing);
+          await fulfillPaidStripeCheckout(existing);
+          await founderFinance.recordCheckout(existing,{eventId:`confirm:${existing.id}`,source:'checkout_confirmation'});
+          return res.status(409).json({success:false,code:'ALREADY_OWNED',destination:'library',redirectUrl:'/app/pages/catalog/library.html',error:'Le paiement précédent est confirmé. Consultez votre bibliothèque.'});
+        }
+        if(existing.status==='expired') {await localLicenseTerms.close(pending.id,'stripe_expired');continue;}
+        if(existing.status==='open'&&String(pending.trackId||'')===String(trackId||'')&&pending.term===purchaseTerms.term&&String(existing.metadata?.licenseVersion)===String(currentLicenseMetadata.licenseVersion)&&String(existing.metadata?.licenseId)===String(currentLicenseMetadata.licenseId)&&existing.url&&/^https:\/\/checkout\.stripe\.com\//i.test(existing.url)) return res.json({url:existing.url,sessionId:existing.id});
+        return res.status(409).json({success:false,code:'LICENSE_CHECKOUT_PENDING',error:'Un paiement est déjà en cours pour ce pack.'});
+      }
+    }
+    const ownedTerm = purchaseTerms ? localLicenseTerms.status(buyer,packId,trackId) : null;
+    // Historical perpetual rights and active terms still block redundant purchases.
+    if ((purchaseTerms ? ['perpetual','active'].includes(ownedTerm.status) : alreadyOwned) && !repeatTestPurchase) {
       const ownedContentType = String(pack.contentType || "audio")
         .trim()
         .toLowerCase();
@@ -6422,9 +6648,18 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
       pack,
       trackId: trackId || null,
       resourceId: resourceId || null,
-      source: "stripe_checkout",
+      source: purchaseTerms ? licenseTerms.TERM_SOURCE : "stripe_checkout",
     });
 
+    let termReservation=null;
+    if(purchaseTerms) {
+      await localLicenseTerms.recordOffer(licenseAcceptance,purchaseTerms);
+      const latestBuyer=findRootAndAccountById(userId)?.account;
+      if(!latestBuyer) return res.status(404).json({success:false,code:'ACCOUNT_NOT_FOUND'});
+      if(!repeatTestPurchase&&['active','perpetual'].includes(localLicenseTerms.status(latestBuyer,packId,trackId).status)) return res.status(409).json({success:false,code:'ALREADY_OWNED',destination:'library',redirectUrl:'/app/pages/catalog/library.html'});
+      try {termReservation=localLicenseTerms.reserve(userId,packId,trackId,purchaseTerms.term,licenseAcceptance.acceptanceId,latestBuyer,repeatTestPurchase);}
+      catch(error){if(['LICENSE_CHECKOUT_PENDING','ALREADY_OWNED'].includes(error.code))return res.status(409).json({success:false,code:error.code,error:error.message});throw error;}
+    }
     console.log("🟢 [10] Création session Stripe");
 
     const commissionCents = Math.round(amount * 0.2);
@@ -6432,6 +6667,7 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
+      ...(termReservation ? {expires_at:Math.floor(Date.now()/1000)+45*60} : {}),
 
       payment_method_types: ["card"],
 
@@ -6460,6 +6696,7 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
         artistId: String(artist.accountId || artist.id),
         purchaseType: finalPurchaseType,
         licenseAcceptanceId: String(licenseAcceptance.acceptanceId),
+        ...(purchaseTerms ? {sonaraLicenseTerm:purchaseTerms.term,sonaraTermReservationId:termReservation.id} : {}),
         sonaraCommissionRate: "0.20",
         sonaraCommissionCents: String(commissionCents),
         sonaraEnvironment: "LOCAL",
@@ -6502,6 +6739,7 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
           artistId: String(artist.accountId || artist.id),
           purchaseType: finalPurchaseType,
           licenseAcceptanceId: String(licenseAcceptance.acceptanceId),
+        ...(purchaseTerms ? {sonaraLicenseTerm:purchaseTerms.term,sonaraTermReservationId:termReservation.id} : {}),
           sonaraCommissionRate: "0.20",
           sonaraCommissionCents: String(commissionCents),
           sonaraEnvironment: "LOCAL",
@@ -6540,7 +6778,13 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
         }
         return `${resolveFrontUrl(req)}/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}&cancel=true`;
       })(),
+    }, ...(termReservation ? [{idempotencyKey:termReservation.id}] : [])).catch(async error=>{
+      // A definitive Stripe validation rejection cannot have created a payable session.
+      // An ambiguous network failure keeps the reservation, rather than risking a second charge.
+      if(termReservation && error.type==='StripeInvalidRequestError') await localLicenseTerms.close(termReservation.id,'stripe_rejected');
+      throw error;
     });
+    if(termReservation && session?.id) await localLicenseTerms.link(termReservation.id,session.id);
 
     if (
       !session?.url ||
@@ -6586,6 +6830,93 @@ app.post("/api/stripe/create-checkout-session", async (req, res) => {
   }
 });
 
+function clearLocalLicenseReviewNotifications(packId) {
+  const list = readJsonArray(founderNotificationsPath);
+  const remaining = list.filter(item => !(String(item.entityId) === String(packId) && item.title === "Licence personnalisée à vérifier"));
+  if (remaining.length !== list.length) writeJsonArray(founderNotificationsPath, remaining);
+}
+
+// Only used by LOCAL V1. Review the exact proposal, not a possibly newer draft.
+async function applyLocalLicenseProposalDecision(req, res, pack, status, review) {
+  const packId = String(pack.id);
+  const note = String(req.body.reason || "").trim().slice(0, 1800);
+  const now = new Date().toISOString();
+  if (status === "approved") await licenseProtection.archiveLicense(pack, now);
+  const latest = readJsonArray(packsPath);
+  const current = latest.find(item => String(item.id) === packId);
+  const check = current ? localLicenseReview.decisionCheck(current, req.body, status) : {ok:false};
+  if (!current || !check.ok || check.review?.id !== review.id || check.review.scope !== "update" ||
+      check.review.baseHash !== localLicenseReview.digest(current.license)) {
+    return res.status(409).json({success:false,code:"LICENSE_REVIEW_STALE",message:localLicenseReview.REVIEW_STALE});
+  }
+  if (status === "approved") {
+    current.licenseHistory = appendPackLicenseHistory(current.licenseHistory, current.license, {archivedAt:now,reason:"creator_license_update"});
+    current.license = check.review.license;
+    current.licenseUpdatedAt = now;
+  }
+  current.localV1LicenseReviewDecision = {id:review.id,scope:"update",status,hash:review.hash,version:review.license.version,reason:note,reviewedAt:now};
+  delete current.localV1LicenseReview;
+  current.requiresLicenseReview = false;
+  current.updatedAt = now;
+  writeJsonArray(packsPath, latest);
+  if (status === "approved") await licenseProtection.archiveLicense(current, now);
+  await licenseProtection.audit(status === "approved" ? "LICENSE_REVIEW_APPROVED" : "LICENSE_REVIEW_REJECTED", {packId,artistId:current.artistId,reviewId:review.id,licenseReviewHash:review.hash,reviewNote:note,createdAt:now});
+  clearLocalLicenseReviewNotifications(packId);
+  return res.json({success:true,licenseReviewOnly:true,pack:current,item:current});
+}
+function localPublicationNeedsRightsReview(pack) {
+  return pack.rightsDeclarationReviewRequired === true ||
+    pack.technicalModerationSignals?.rightsReviewRequired === true ||
+    (Array.isArray(pack.tracks) ? pack.tracks : []).some(track =>
+      track?.rightsInfo?.status === "third_party" ||
+      (track?.rightsInfo?.management && track.rightsInfo.management !== "none"));
+}
+function prepareLocalPublicationLicenseDecision(req, res, pack, status) {
+  if (!localLicenseReview.enabled(commercialPolicy)) return {ok:true,review:null};
+  const check = localLicenseReview.decisionCheck(pack, req.body, status);
+  if (!check.ok) {
+    res.status(409).json({success:false,code:check.code,message:check.message});
+    return check;
+  }
+  // A new publication with both a custom license and third-party rights must
+  // be reviewed in the same authenticated decision. The separate qualitative
+  // route intentionally cannot approve a pending license proposal.
+  if (check.review?.scope === "publication" && status === "approved" && localPublicationNeedsRightsReview(pack)) {
+    const note = typeof req.body?.rightsReviewNote === "string" ? req.body.rightsReviewNote.trim() : "";
+    if (note.length < 10 || note.length > 1800) {
+      const denied = {ok:false,code:"RIGHTS_REVIEW_NOTE_REQUIRED",message:"Précise le résultat de la vérification des droits (10 à 1800 caractères)."};
+      res.status(409).json({success:false,code:denied.code,message:denied.message});
+      return denied;
+    }
+  }
+  return check;
+}
+function localPublicationHasRequiredRightsReview(pack, decision, status) {
+  if (!localLicenseReview.enabled(commercialPolicy) || status !== "approved" || !localPublicationNeedsRightsReview(pack)) return true;
+  // A new custom-license approval has already validated its separate rights note.
+  if (decision.review?.scope === "publication") return true;
+  const review = pack.humanModeration;
+  return review?.state === "approved" && String(review.internalNote || "").trim().length >= 10;
+}
+function markLocalPublicationLicenseDecision(pack, review, status, body) {
+  if (!review || review.scope !== "publication" || !["approved","rejected"].includes(status)) return;
+  if (status === "approved" && localPublicationNeedsRightsReview(pack)) {
+    const note = body.rightsReviewNote.trim();
+    const previous = pack.humanModeration && typeof pack.humanModeration === "object" ? pack.humanModeration : {};
+    pack.humanModeration = {
+      ...previous, state:"approved", internalNote:note, reviewedAt:new Date().toISOString(),
+      history:humanCreationModeration.appendModerationEvent(pack, {type:"review",state:"approved",note})
+    };
+  }
+  pack.localV1LicenseReviewDecision = {id:review.id,scope:"publication",status,hash:review.hash,version:review.license.version,reason:String(body.reason || "").trim().slice(0,1800),reviewedAt:new Date().toISOString()};
+  delete pack.localV1LicenseReview;
+  pack.requiresLicenseReview = false;
+}
+async function auditLocalPublicationLicenseDecision(pack, review, status, body) {
+  if (!review || review.scope !== "publication" || !["approved","rejected"].includes(status)) return;
+  await licenseProtection.audit(status === "approved" ? "LICENSE_REVIEW_APPROVED" : "LICENSE_REVIEW_REJECTED", {packId:pack.id,artistId:pack.artistId,reviewId:review.id,licenseReviewHash:review.hash,reviewNote:String(body.reason || "").trim().slice(0,1800)});
+}
+
 app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
   try {
     const packId = String(req.params.id || "");
@@ -6608,6 +6939,15 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       });
     }
 
+    const licenseDecision = prepareLocalPublicationLicenseDecision(req, res, pack, status);
+    if (!licenseDecision.ok) return;
+    if (licenseDecision.review?.scope === "update") return await applyLocalLicenseProposalDecision(req, res, pack, status, licenseDecision.review);
+    if (!localPublicationHasRequiredRightsReview(pack, licenseDecision, status)) {
+      return res.status(409).json({ success: false, code: "RIGHTS_REVIEW_REQUIRED",
+        message: "Les droits tiers ou la gestion Content ID nécessitent une revue humaine préalable." });
+    }
+    markLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
+
     if (status === "rejected") {
       const moderatedAt = new Date().toISOString();
       pack.status = "rejected";
@@ -6619,6 +6959,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       pack.moderatedAt = moderatedAt;
       pack.updatedAt = moderatedAt;
       writeJsonArray(packsPath, packs);
+      await auditLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
       deleteLocalPackNotifications(pack.id);
 
       createModerationDecisionNotice({
@@ -6638,17 +6979,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       });
     }
 
-    if (status === "approved" &&
-        (packRequiresRightsReview(pack) || pack.rightsDeclarationReviewRequired === true) &&
-        pack.humanModeration?.state !== "approved") {
-      return res.status(409).json({
-        success: false,
-        code: "RIGHTS_REVIEW_REQUIRED",
-        message: "Les droits tiers ou la gestion Content ID nécessitent une revue humaine préalable."
-      });
-    }
     const moderatedAt = new Date().toISOString();
-    syncLocalArtistPublications(packs);
     pack.status = status;
     pack.moderatedAt = moderatedAt;
     pack.updatedAt = moderatedAt;
@@ -6660,7 +6991,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       delete pack.rejectedAt;
     }
     writeJsonArray(packsPath, packs);
-    if (status === "approved") syncLocalArtistPublications(packs);
+    await auditLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
     deleteLocalPackNotifications(pack.id);
     if (status === "approved") {
       await licenseProtection.recordPublication({
@@ -6840,74 +7171,6 @@ function requireFounderKey(req, res, next) {
   next();
 }
 
-// V1 LOCAL: authenticated artist follows and durable mission progression.
-const localArtistProgress = require("./backend/features/missions/local-artist-progression")
-  .createLocalProgressStore(path.join(__dirname, "data", "artist-progression-local.json"));
-function eligibleFollowRoots(roots) {
-  return new Set(roots.filter(root => (root.accounts || []).some(account =>
-    String(account.status || "").toLowerCase() === "approved"))
-    .map(root => String(root.id || "")).filter(Boolean));
-}
-function localArtistPublicationContext(roots = readJsonArray(usersPath), packs = readJsonArray(packsPath)) {
-  const artists = [], publications = [];
-  for (const root of roots) for (const account of root.accounts || []) {
-    if (!isCreatorAccountActive(account)) continue;
-    const artistId = String(account.accountId || account.id || "");
-    if (!artistId) continue;
-    artists.push({artistId, name: String(account.pseudo || account.artistname || "Artiste Sonara")});
-    for (const pack of selectPublishedArtistPacks(packs, account)) {
-      publications.push({artistId,packId:String(pack.id),title:String(pack.title || pack.name || "Pack Sonara"),trackIds:[...new Set((Array.isArray(pack.tracks)?pack.tracks:[]).map(t=>String(t?.id||"")).filter(Boolean))]});
-    }
-  }
-  return {artists, publications};
-}
-function syncLocalArtistPublications(packs) {
-  if(commercialPolicy.mode!=="COMMERCIAL") return;
-  try {localArtistProgress.syncPublications(localArtistPublicationContext(undefined,packs).publications);}
-  catch(error) {console.error("Artist publication notifications LOCAL:",error.message);}
-}
-function artistFollowLocal(req, res) {
-  if (commercialPolicy.mode !== "COMMERCIAL") return res.status(404).json({ success: false });
-  const rootId = String(req.sonaraIdentity?.rootId || "");
-  if (!rootId || String(req.sonaraIdentity?.account?.status || "").toLowerCase() !== "approved") {
-    return res.status(403).json({ success: false });
-  }
-  try {
-    const artist = findRootAndAccountById(req.params.targetId);
-    if (!artist?.account || !isCreatorAccountActive(artist.account)) return res.status(404).json({ success: false });
-    if (req.method === "POST" && ((typeof req.body?.following === "boolean") === (typeof req.body?.notificationsEnabled === "boolean"))) return res.status(400).json({ success: false });
-    localArtistProgress.syncPublications(localArtistPublicationContext(artist.users).publications);
-    const result = localArtistProgress.follow({
-      artistId: String(artist.account.accountId || artist.account.id),
-      rootId, ownerRootId: String(artist.rootUser.id), eligibleRoots: eligibleFollowRoots(artist.users),
-      following: req.method === "POST" ? req.body.following : undefined,
-      notificationsEnabled: req.method === "POST" ? req.body.notificationsEnabled : undefined
-    });
-    if (req.method === "POST" && !result.canFollow) return res.status(403).json({ success: false });
-    return res.json({ success: true, ...result });
-  } catch (error) {
-    console.error("Artist follow LOCAL:", error.message);
-    return res.status(503).json({ success: false });
-  }
-}
-app.get("/api/account/artist-follow/:targetId", artistFollowLocal);
-app.post("/api/account/artist-follow/:targetId", artistFollowLocal);
-function artistInboxLocal(req,res) {
-  if (commercialPolicy.mode !== "COMMERCIAL") return res.status(404).json({success:false});
-  const rootId=String(req.sonaraIdentity?.rootId||"");
-  if(!rootId || String(req.sonaraIdentity?.account?.status||"").toLowerCase()!=="approved") return res.status(403).json({success:false});
-  const readThrough=req.method==="POST"?req.body?.readThrough:undefined;
-  if(req.method==="POST"&&(!Number.isSafeInteger(readThrough)||readThrough<0)) return res.status(400).json({success:false});
-  try {
-    const roots=readJsonArray(usersPath);
-    const result=localArtistProgress.inbox({rootId,eligibleRoots:eligibleFollowRoots(roots),...localArtistPublicationContext(roots),readThrough});
-    res.set("Cache-Control","private, no-store");
-    return res.json({success:true,...result});
-  } catch(error) {console.error("Artist inbox LOCAL:",error.message);return res.status(503).json({success:false});}
-}
-app.get("/api/account/artist-inbox",artistInboxLocal);
-app.post("/api/account/artist-inbox",artistInboxLocal);
-
 /* =========================
    MISSIONS CREATOR — SOURCE RÉELLE
 ========================= */
@@ -6938,31 +7201,9 @@ app.get("/api/creator/missions/:artistId", async (req, res) => {
       preV1BadgeEligible: false,
     };
 
-    const missionMode = resolveMissionMode(undefined, { environment: "local" });
+    const missionMode = resolveMissionMode();
+    let payload = buildMissionPayload({ activity, mode: missionMode });
     const artistResult = findRootAndAccountById(requestedArtistId);
-    let metrics = {};
-    if (missionMode === "V1_DYNAMIC") {
-      if (!artistResult?.account || !isCreatorAccountActive(artistResult.account) ||
-          ![artistResult.account.id, artistResult.account.accountId].filter(Boolean).map(String).includes(String(req.sonaraIdentity?.accountId || ""))) {
-        return res.status(403).json({ success: false, message: "Artiste non autorisé." });
-      }
-      const published = selectPublishedArtistPacks(packs, artistResult.account);
-      const roots = published.length ? readJsonArray(usersPath) : [];
-      metrics = buildV1MissionMetrics(published, roots, artistResult);
-    }
-    let payload = buildMissionPayload({ activity, mode: missionMode, metrics });
-    if (missionMode === "V1_DYNAMIC") {
-      const progression = localArtistProgress.missions({
-        artistId: String(artistResult.account.accountId || artistResult.account.id),
-        ownerRootId: String(artistResult.rootUser.id),
-        eligibleRoots: eligibleFollowRoots(artistResult.users), metrics
-      });
-      payload = { ...payload, missions: progression.missions,
-        dynamic: { ...payload.dynamic, generatedMissions: progression.missions,
-          introductionOnly: progression.board.active.length === 1 && progression.board.active[0]?.intro === true,
-          difficulty: ["EASY", "MEDIUM", "HARD", "EXCEPTIONAL"][progression.board.stage],
-          completedCount: progression.completedCount, followers: progression.followers } };
-    }
     if (artistResult?.account) {
       let rewardChanged = false;
       const seniorityGrant = maybeGrantPreV1SeniorityReward(
@@ -7586,7 +7827,7 @@ app.get("/api/founder/overview", requireFounderKey, (_req, res) => {
       (item) =>
         item.status === "pending" && ["artist", "both"].includes(item.role),
     ).length,
-    pendingPacks: packs.filter((item) => item.status === "pending").length,
+    pendingPacks: packs.filter((item) => item.status === "pending" || (localLicenseReview.enabled(commercialPolicy) && localLicenseReview.reviewForPack(item))).length,
     users: accounts.length,
     approvedPacks: packs.filter((item) => item.status === "approved").length,
   };
@@ -7668,6 +7909,7 @@ function createModerationDecisionNotice({
     ).trim(),
     role: String(target.account.originalRole || target.account.role || "user"),
     decisionType: normalizeDecisionType(decisionType),
+    ...(decisionType === "ban" ? { banAppealUntil: target.account.banAppealUntil || null } : {}),
     resourceId: resourceId ? String(resourceId) : null,
     initialDecision: String(initialDecision || "rejected"),
     initialReason: safeReason,
@@ -7746,6 +7988,11 @@ async function sendLocalAppealEmail(to, subject, message) {
   }
 }
 
+const { registerAppealHistory } = require("./backend/features/moderation/appeal-history");
+registerAppealHistory(app, {
+  resolveIdentity: (req) => req.sonaraIdentity?.accountId,
+  listForAccount: (id) => readJsonArray(moderationAppealsPath).filter(row => row?.accountId === id)
+});
 app.get("/api/appeals/decisions/:accountId", (req, res) => {
   const accountId = String(req.params.accountId || "").trim();
   if (!accountId)
@@ -7773,10 +8020,64 @@ app.get("/api/appeals/decisions/:accountId", (req, res) => {
   return res.json({ success: true, items, decisions: items });
 });
 
-app.post("/api/appeals", (req, res) => {
-  const accountId = String(req.body?.accountId || "").trim();
-  const decisionId = String(req.body?.decisionId || "").trim();
-  const message = String(req.body?.message || "").trim();
+app.post("/api/appeals", (req, res) => submitLocalModerationAppeal(req.body, res));
+
+app.post("/api/login/ban-appeal", async (req, res) => {
+  try {
+    cleanupVerificationStores();
+    const { mail, password, verificationToken, message } = req.body || {};
+    const normalizedMail = normalizeMail(mail);
+    if (!normalizedMail || typeof password !== "string" || password.length < 8) {
+      return res.status(400).json({ success: false, message: "Informations de connexion incomplètes." });
+    }
+    const account = readJsonArray(usersPath).flatMap(root => root.accounts || []).find(item =>
+      normalizeMail(item.mail) === normalizedMail && verifyPassword(password, item.password)
+    );
+    if (!isPermanentlyBanned(account)) {
+      return res.status(403).json({ success: false, message: "Contestation indisponible pour ces identifiants." });
+    }
+    const accountId = String(account.accountId || account.id || "");
+    const { decision, expired } = localBanAppealState(account, readJsonArray(moderationAppealsPath));
+    if (expired) return res.status(410).json({ success: false, message: "Le délai de 30 jours pour contester est expiré." });
+    if (!decision || decision.status !== "decision_sent" || decision.appealSubmitted === true) {
+      return res.status(409).json({ success: false, message: "Aucune décision à contester ou une contestation a déjà été envoyée." });
+    }
+    const purpose = "ban-appeal";
+    if (!verificationToken) {
+      const code = createVerificationCode();
+      const key = createVerificationKey(normalizedMail, purpose);
+      verificationCodes.set(key, { code, expiresAt: Date.now() + VERIFICATION_CODE_TTL_MS, attempts: 0 });
+      try {
+        await transporter.sendMail({
+          from: "Sonara Pack <luca.dida17@gmail.com>",
+          to: normalizedMail,
+          subject: "Code de contestation Sonara Pack",
+          text: "Votre code de contestation : " + code + ". Il expire dans 10 minutes."
+        });
+      } catch (error) {
+        verificationCodes.delete(key);
+        throw error;
+      }
+      return res.json({ success: true, message: "Code de contestation envoyé." });
+    }
+    const cleanMessage = typeof message === "string" ? message.trim() : "";
+    if (cleanMessage.length < 10 || cleanMessage.length > 2000) {
+      return res.status(400).json({ success: false, message: "Écrivez entre 10 et 2 000 caractères." });
+    }
+    if (!consumeVerifiedToken({ token: verificationToken, mail: normalizedMail, purpose })) {
+      return res.status(403).json({ success: false, message: "Code de contestation expiré. Demandez un nouveau code." });
+    }
+    return submitLocalModerationAppeal({ accountId, decisionId: decision.id, message: cleanMessage }, res, true);
+  } catch (error) {
+    console.error("Erreur contestation de bannissement :", error.message);
+    return res.status(500).json({ success: false, message: "Impossible d’envoyer la contestation." });
+  }
+});
+
+function submitLocalModerationAppeal(body, res, verifiedBan = false) {
+  const accountId = String(body?.accountId || "").trim();
+  const decisionId = String(body?.decisionId || "").trim();
+  const message = String(body?.message || "").trim();
 
   if (!accountId || !decisionId || message.length < 10) {
     return res.status(400).json({
@@ -7794,6 +8095,10 @@ app.post("/api/appeals", (req, res) => {
       success: false,
       message: "Décision introuvable pour ce compte.",
     });
+  }
+
+  if (appeal.decisionType === "ban" && !verifiedBan) {
+    return res.status(403).json({ success: false, message: "Utilisez la contestation depuis l’écran de connexion." });
   }
 
   if (appeal.appealSubmitted === true) {
@@ -7835,7 +8140,7 @@ app.post("/api/appeals", (req, res) => {
     appeal: publicAppealRecord(appeal),
     item: publicAppealRecord(appeal),
   });
-});
+}
 
 app.post("/api/appeals/:id/forfeit", (req, res) => {
   try {
@@ -8018,6 +8323,12 @@ app.patch(
         });
       }
 
+      if (decision === "accepted" && isPermanentlyBanned(target.account)) {
+        const ban = localBanAppealState(target.account, appeals);
+        if (ban.locked || ban.decision?.id !== appeal.id) {
+          return res.status(409).json({ success: false, message: "Cette contestation ne permet pas de lever le bannissement en cours." });
+        }
+      }
       const expectedUserId = String(appeal.userId || appeal.rootUserId || "");
       const expectedEmail = String(
         appeal.email || appeal.mail || "",
@@ -8119,7 +8430,12 @@ app.patch(
               success: false,
               message: "Pack lié à la contestation introuvable.",
             });
-          syncLocalArtistPublications(packs);
+          if (localLicenseReview.enabled(commercialPolicy)) {
+            const currentOnly = {...pack,status:"pending"};
+            if (currentOnly.localV1LicenseReview?.scope === "update") delete currentOnly.localV1LicenseReview;
+            const gate = localLicenseReview.decisionCheck(currentOnly, {}, "approved");
+            if (!gate.ok) return res.status(409).json({success:false,code:gate.code,message:gate.message});
+          }
           pack.status = "approved";
           pack.wasPublished = true;
           pack.publishedAt = pack.publishedAt || now;
@@ -8127,7 +8443,6 @@ app.patch(
           pack.restoredAt = now;
           pack.rejectionReason = null;
           writeJsonArray(packsPath, packs);
-          syncLocalArtistPublications(packs);
           applied.push("pack_restored");
         }
       }
@@ -8292,15 +8607,17 @@ app.get("/api/founder/moderation/artists", requireFounderKey, (_req, res) => {
 
 app.get("/api/founder/moderation/packs", requireFounderKey, (_req, res) => {
   const { packs } = getLocalFounderState();
+  const reviewEnabled = localLicenseReview.enabled(commercialPolicy);
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
   const items = packs
-    .filter((pack) => pack.status === "pending")
-    .map((pack) => ({
-      ...pack,
-      license: normalizePackLicense(pack.license),
-      licenseSummary: licenseModerationSummary(pack),
-    }));
+    .filter((pack) => pack.status === "pending" || (reviewEnabled && localLicenseReview.reviewForPack(pack)))
+    .map((pack) => {
+      const review = reviewEnabled ? localLicenseReview.reviewForPack(pack) : null;
+      return {...licenseScope.projectPack(pack, commercialPolicy), license: normalizePackLicense(pack.license), licenseSummary: licenseModerationSummary(review ? {...pack,license:review.license} : pack),
+        ...(reviewEnabled ? {environment:"local", requiresLicenseReview:Boolean(review), licenseReview:review} : {})};
+    });
 
-  res.json({ success: true, items, packs: items });
+  res.json({ success: true, items, packs: items, environment:"local", licenseReviewProtocol:reviewEnabled ? 2 : 0 });
 });
 
 app.get(
@@ -8577,7 +8894,7 @@ app.post(
 app.patch(
   "/api/founder/moderation/:type/:id/status",
   requireFounderKey,
-  (req, res) => {
+  async (req, res) => {
     const type = String(req.params.type || "").toLowerCase();
     const requestedId = String(req.params.id || "");
     const status = String(req.body?.status || "");
@@ -8603,6 +8920,7 @@ app.patch(
           : null;
 
         if (!account) continue;
+        if (isPermanentlyBanned(account)) return res.status(409).json({ success: false, message: "Utilisez le contrôle du bannissement dans Founder." });
 
         const moderatedAt = new Date().toISOString();
 
@@ -8663,6 +8981,15 @@ app.patch(
           .json({ success: false, message: "Pack introuvable." });
       }
 
+      const licenseDecision = prepareLocalPublicationLicenseDecision(req, res, pack, status);
+      if (!licenseDecision.ok) return;
+      if (licenseDecision.review?.scope === "update") return await applyLocalLicenseProposalDecision(req, res, pack, status, licenseDecision.review);
+      if (!localPublicationHasRequiredRightsReview(pack, licenseDecision, status)) {
+        return res.status(409).json({ success: false, code: "RIGHTS_REVIEW_REQUIRED",
+          message: "Les droits tiers ou la gestion Content ID nécessitent une revue humaine préalable." });
+      }
+      markLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
+
       if (status === "rejected") {
         const moderatedAt = new Date().toISOString();
         pack.status = "rejected";
@@ -8678,6 +9005,7 @@ app.patch(
         pack.moderatedAt = moderatedAt;
         pack.updatedAt = moderatedAt;
         writeJsonArray(packsPath, packs);
+        await auditLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
 
         createModerationDecisionNotice({
           accountId: pack.artistId,
@@ -8691,22 +9019,14 @@ app.patch(
         return res.json({ success: true, deleted: false, item: pack, pack });
       }
 
-      if (status === "approved") {
-        if ((packRequiresRightsReview(pack) || pack.rightsDeclarationReviewRequired === true) &&
-            (pack.humanModeration?.state !== "approved" || String(pack.humanModeration?.internalNote || "").trim().length < 10)) {
-          return res.status(409).json({ success: false,
-            code: "RIGHTS_REVIEW_REQUIRED",
-            message: "Un examen des droits tiers doit être validé dans la modération humaine." });
-        }
-        const selection = applyModeratorPreviews(pack, req.body?.previews);
-        if (!selection.ok) return res.status(400).json({success:false,message:selection.message});
-      }
-      syncLocalArtistPublications(packs);
       pack.status = status;
       pack.moderatedAt = new Date().toISOString();
       updateLocalV1PaymentReadyOnModeration(pack, status, commercialPolicy);
       writeJsonArray(packsPath, packs);
-      if(status === "approved") syncLocalArtistPublications(packs);
+      await auditLocalPublicationLicenseDecision(pack, licenseDecision.review, status, req.body);
+      if (licenseDecision.review?.scope === "publication" && status === "approved") {
+        await licenseProtection.recordPublication({artistId:pack.accountId || pack.artistAccountId || pack.artistId || null,pack,publishedAt:pack.moderatedAt});
+      }
 
       return res.json({ success: true, item: pack, pack });
     }
@@ -9101,10 +9421,14 @@ function applyAccountControl(account, action, options = {}) {
     account.originalRole = controlledRole;
   }
 
+  if (isPermanentlyBanned(account) && action !== "reactivate") throw new Error("Ce compte est déjà banni.");
+  if (isPermanentlyBanned(account) && localBanAppealState(account, readJsonArray(moderationAppealsPath)).locked) {
+    throw new Error("Le délai de contestation a expiré. Ce bannissement ne peut plus être levé.");
+  }
   if (action === "ban") {
     if (controlledRole === "both") {
-      account.role = "user";
-      account.status = "approved";
+      account.role = "both";
+      account.status = "banned";
       account.artistStatus = "banned";
     } else if (controlledRole === "artist") {
       account.role = "artist";
@@ -9116,7 +9440,12 @@ function applyAccountControl(account, action, options = {}) {
     }
 
     account.bannedAt = now;
+    account.banAppealUntil = new Date(Date.parse(now) + 30 * 24 * 60 * 60 * 1000).toISOString();
     account.suspendedUntil = null;
+    account.revokedBanSessions = (account.authSessions || [])
+      .filter(session => session && session.expiresAt > Date.parse(now))
+      .map(({ tokenHash, expiresAt }) => ({ tokenHash, expiresAt }));
+    account.authSessions = [];
   } else if (action === "suspend") {
     const suspendedUntil = new Date(
       Date.now() + durationDays * 24 * 60 * 60 * 1000,
@@ -9155,6 +9484,8 @@ function applyAccountControl(account, action, options = {}) {
     account.status = "approved";
     account.suspendedUntil = null;
     account.bannedAt = null;
+    account.banAppealUntil = null;
+    // Revoked hashes still confirm the lift to open notices until their original expiry.
 
     if (controlledRole === "artist") {
       account.role = "artist";
@@ -9522,6 +9853,9 @@ app.post(
       }
       target.account.updatedAt = now;
       await saveAccountState(target.rootUser, target.account);
+      if (level === "PERMANENT_BAN") {
+        createModerationDecisionNotice({ accountId: target.account.accountId || target.account.id, decisionType: "ban", initialDecision: "ban", reason });
+      }
       const sanction = await licenseProtection.createSanction({
         incidentId: incident.incidentId,
         accountId: target.account.accountId || target.account.id,
@@ -9548,6 +9882,7 @@ app.post(
 app.get("/api/founder/accounts", requireFounderKey, async (_req, res) => {
   const rootUsers = readJsonArray(usersPath);
   const accountTasks = [];
+  const banAppeals = readJsonArray(moderationAppealsPath);
 
   for (const rootUser of rootUsers) {
     for (const account of Array.isArray(rootUser.accounts)
@@ -9573,6 +9908,8 @@ app.get("/api/founder/accounts", requireFounderKey, async (_req, res) => {
             moderationHistory: Array.isArray(account.moderationHistory)
               ? account.moderationHistory.slice(0, 5)
               : [],
+            banAppealUntil: account.banAppealUntil || null,
+            permanentBanLocked: isPermanentlyBanned(account) && localBanAppealState(account, banAppeals).locked,
             licenseEvidence,
             artistLicenseEvidence,
           };
@@ -9688,6 +10025,12 @@ app.patch(
         });
       }
 
+      if (isPermanentlyBanned(account) && localBanAppealState(account, readJsonArray(moderationAppealsPath)).locked) {
+        return res.status(409).json({ success: false, message: "Le délai de contestation a expiré. Ce bannissement ne peut plus être levé." });
+      }
+      if (isPermanentlyBanned(account) && action !== "reactivate") {
+        return res.status(409).json({ success: false, message: "Le compte est banni. Levez le bannissement avant toute autre action." });
+      }
       applyAccountControl(account, action, req.body || {});
 
       if (action === "ban") {

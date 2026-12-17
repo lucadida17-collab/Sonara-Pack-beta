@@ -2242,7 +2242,9 @@ async function renderModeration(initialMode = state.moderationMode || "accounts"
     state.moderationAccountsLastRefreshAt =
       asObject(accountsResponse).founderRefreshAt || new Date().toISOString();
     state.moderationAccountsReconciliation = asObject(accountsResponse).reconciliation || null;
+    const activeAccounts = accounts.filter(account => String(account.status || "").toLowerCase() !== "banned");
     const accountGroups = groupFounderAccounts(accounts);
+    const activeAccountGroups = groupFounderAccounts(activeAccounts);
     state.organicVisibility = asObject(organicVisibility);
 
     const appealsData = asObject(appealsResponse);
@@ -2275,7 +2277,7 @@ async function renderModeration(initialMode = state.moderationMode || "accounts"
           Contrôle des comptes <b>${accountsPending ? "…" : accounts.length}</b>
         </button>
         <button class="mode-tab ${selectedMode === "registrations" ? "active" : ""}" data-mode="registrations">
-          Nouvelles inscriptions <b>${accountsPending ? "…" : accountGroups.length}</b>
+          Nouvelles inscriptions <b>${accountsPending ? "…" : activeAccountGroups.length}</b>
         </button>
         <button class="mode-tab ${selectedMode === "appeals" ? "active" : ""}" data-mode="appeals">
           Contestations <b>${appeals.length}</b>
@@ -2293,7 +2295,7 @@ async function renderModeration(initialMode = state.moderationMode || "accounts"
       <section id="moderationList" class="cards-list"></section>
     `;
 
-    const lists = { artists, packs, accounts: accountGroups, registrations: accountGroups, appeals, incidents };
+    const lists = { artists, packs, accounts: accountGroups, registrations: activeAccountGroups, appeals, incidents };
 
     const draw = (mode, searchValue = "") => {
       const list = lists[mode] || [];
@@ -2323,6 +2325,7 @@ async function renderModeration(initialMode = state.moderationMode || "accounts"
           <section class="account-control-toolbar">
             <input id="accountControlSearch" type="search" placeholder="Rechercher par pseudo, e-mail, ID général ou accountId" value="${escapeHTML(searchValue)}">
             <select id="accountControlFilter">
+              <option value="not_banned">Hors comptes bannis</option>
               <option value="all">Tous les profils</option>
               <option value="active">Actifs</option>
               <option value="suspended">Suspendus</option>
@@ -4348,17 +4351,18 @@ function accountControlCard(account = {}) {
         <select class="account-control-action">
           <option value="">Choisir une action</option>
           <option value="suspend">Suspendre temporairement</option>
-          <option value="ban">Bannir</option>
+          <option value="ban">Bannir définitivement le compte</option>
           ${["artist", "both"].includes(String(account.originalRole || account.role || "").toLowerCase()) || account.artistStatus
             ? `<option value="remove_creator">Retirer l’accès Creator</option>`
             : ""}
-          <option value="reactivate">Réactiver le compte + restaurer le contenu</option>
+          <option value="reactivate" ${account.permanentBanLocked ? "disabled" : ""}>${String(account.status || "").toLowerCase() === "banned" ? "Lever le bannissement définitif et restaurer le contenu" : "Réactiver le compte + restaurer le contenu"}</option>
           ${canRestoreCreator(account)
             ? `<option value="restore_creator">Restaurer l’accès Creator</option>`
             : ""}
         </select>
       </label>
 
+      ${account.permanentBanLocked ? '<p role="status">Délai expiré sans contestation. Le bannissement ne peut plus être levé.</p>' : ""}
       <label class="account-duration-field">
         Durée
         <select class="account-control-duration">
@@ -4489,6 +4493,7 @@ function bindAccountControlFiltering(groups) {
       const matchesQuery = !query || haystack.includes(query);
       const matchesFilter =
         selectedFilter === "all" ||
+        (selectedFilter === "not_banned" && accounts.some((account) => accountControlState(account) !== "banned")) ||
         accounts.some((account) => accountControlState(account) === selectedFilter);
 
       return matchesQuery && matchesFilter;
@@ -4540,6 +4545,7 @@ function bindLicenseIncidentActions() {
       const incidentId = row?.dataset.licenseIncident;
       const accountId = form?.dataset.targetAccount;
       const level = form?.querySelector(".license-sanction-level")?.value;
+      if (level === "PERMANENT_BAN" && !window.confirm("Sanction grave : l’accès est coupé immédiatement. Sans contestation dans les 30 jours, ce bannissement ne pourra plus être levé. Confirmer ?")) return;
       const reason = form?.querySelector(".license-sanction-reason")?.value?.trim();
       if (!incidentId || !accountId || !level) return;
       if (!reason) {
@@ -4593,8 +4599,9 @@ function bindAccountControlActions() {
       apply.addEventListener("click", async () => {
         const targetLabel = form.dataset.controlPseudo || form.dataset.controlMail || form.dataset.controlAccount;
         const selectedLabel = action.options[action.selectedIndex]?.textContent || action.value;
+        const banWarning = action.value === "ban" ? "\n\nSanction grave : l’accès est coupé immédiatement. Sans contestation dans les 30 jours, vous ne pourrez plus lever ce bannissement." : "";
         const confirmed = window.confirm(
-        `${selectedLabel} : ${targetLabel}\n\nConfirmer cette décision sur ce compte précis ?`
+        `${selectedLabel} : ${targetLabel}\n\nConfirmer cette décision sur ce compte précis ?${banWarning}`
       );
 
         if (!confirmed) return;
@@ -4685,7 +4692,7 @@ function moderationAppealCard(appeal = {}) {
     ban: "reactivate",
     creator_access_removed: "restore_creator"
   }[String(appeal.decisionType || "")] || "maintain_decision";
-  return `<article class="appeal-card" data-appeal-id="${escapeHTML(id)}" data-decision-type="${escapeHTML(appeal.decisionType || "other")}">
+  return `<article class="appeal-card${appeal.decisionType === "ban" ? " is-permanent-ban" : ""}" data-appeal-id="${escapeHTML(id)}" data-decision-type="${escapeHTML(appeal.decisionType || "other")}">
     <button class="appeal-select" type="button" aria-label="Sélectionner cette contestation"><span></span></button>
     <div class="appeal-card-content">
       <div class="appeal-card-head">
@@ -4695,7 +4702,7 @@ function moderationAppealCard(appeal = {}) {
           <h3>${escapeHTML(appeal.pseudo || appeal.email || appeal.mail || "Compte Sonara")}</h3>
           <small>${escapeHTML(appeal.email || appeal.mail || "")} · accountId ${escapeHTML(appeal.accountId || "")}</small>
         </div>
-        <span class="appeal-status pending">pending</span>
+        <span class="appeal-status pending"${appeal.decisionType === "ban" ? ' style="color:#ffac59"' : ""}>${appeal.decisionType === "ban" ? "Bannissement · À traiter" : "À traiter"}</span>
       </div>
 
       <div class="appeal-facts">

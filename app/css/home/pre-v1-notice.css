@@ -292,3 +292,89 @@ body.pre-v1-notice-open {
     transition: none;
   }
 }
+
+/* V1 launch: the same Sonara notice shell, with a separately scrollable guide. */
+.sonara-v1-launch-notice {
+  box-sizing: border-box;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+}
+.sonara-v1-launch-notice .sonara-v1-launch-card {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  box-sizing: border-box;
+  width: min(670px, 100%);
+  max-width: 100%;
+  max-height: min(800px, 92vh);
+  max-height: min(800px, 92dvh);
+  overflow: hidden;
+  padding: 0;
+  border-radius: clamp(18px, 4vw, 30px);
+}
+.sonara-v1-launch-head,
+.sonara-v1-launch-foot {
+  padding: 10px clamp(16px, 4vw, 34px);
+}
+.sonara-v1-launch-head {
+  position: relative;
+  min-height: 48px;
+  padding-right: 68px;
+  display: flex;
+  align-items: center;
+}
+.sonara-v1-launch-head .pre-v1-commercial-notice-eyebrow { margin: 0; }
+.sonara-v1-launch-head .pre-v1-commercial-notice-close {
+  top: 50%;
+  right: clamp(12px, 3vw, 24px);
+  transform: translateY(-50%);
+}
+.sonara-v1-launch-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px clamp(16px, 4vw, 34px) 12px;
+  overflow-wrap: anywhere;
+  scrollbar-color: #3a647a transparent;
+}
+.sonara-v1-launch-scroll:focus-visible { outline: 2px solid #68dbff; outline-offset: -2px; }
+.sonara-v1-launch-notice h2 {
+  max-width: 100%;
+  font-size: clamp(24px, 5.2vw, 37px);
+  line-height: 1.12;
+  padding: 0;
+}
+.sonara-v1-launch-scroll > p { margin: 12px 0 0; line-height: 1.5; font-size: .92rem; }
+.sonara-v1-launch-steps {
+  display: grid;
+  gap: 8px;
+  margin: 17px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sonara-v1-launch-steps li {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 35px minmax(0, 1fr);
+  gap: 11px;
+  align-items: start;
+  border: 1px solid rgba(108, 217, 255, .16);
+  border-radius: 12px;
+  background: rgba(36, 138, 202, .07);
+  padding: 10px 12px;
+}
+.sonara-v1-step-index {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 9px;
+  background: rgba(69, 185, 249, .15);
+  color: #a4ebff;
+  font-size: .77rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.sonara-v1-launch-steps h3 { margin: 0 0 3px; font-size: .9rem; color: #f1fbff; }
+.sonara-v1-launch-steps p { margin: 0; font-size: .82rem; line-height: 1.5; color: #cfe0eb; }
+.sonara-v1-launch-closing { color: #a4ebff; }
+.sonara-v1-launch-foot { border-top: 1px solid rgba(122, 214, 255, .14); }
+.sonara-v1-launch-foot .pre-v1-commercial-notice-action { min-height: 44px; margin: 0; padding-block: 9px; }

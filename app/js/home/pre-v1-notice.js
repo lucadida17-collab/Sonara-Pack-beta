@@ -346,6 +346,153 @@
     return notice;
   }
 
+
+  const V1_VERSION = "V1_LAUNCH_1";
+  let v1AnnouncementLoading = false;
+
+  function isV1Local(state = window.SonaraCommercial?.getState?.()) {
+    return state?.confirmedByApi === true &&
+      state.environment === "local" && state.mode === "COMMERCIAL";
+  }
+
+  const V1_COPY = {
+    "user": {
+      "title": "Bienvenue sur Sonara Pack V1",
+      "lead": "La version officielle de Sonara Pack ouvre les achats. Trouvez la musique qui colle à votre projet et sachez, avant de payer, comment vous pouvez l’utiliser.",
+      "stages": [
+        [
+          "Choisissez votre musique",
+          "Écoutez les extraits, puis achetez le pack complet ou un morceau proposé séparément."
+        ],
+        [
+          "Lisez la licence avant d’acheter",
+          "Vérifiez les usages autorisés et la durée applicable à votre achat. Les packs du catalogue ne sont pas exclusifs : d’autres utilisateurs peuvent aussi les acheter."
+        ],
+        [
+          "Retrouvez vos achats dans la Bibliothèque",
+          "Téléchargez ou retéléchargez gratuitement ce que vous avez acheté tant que votre licence est valide. Le certificat conserve le nom du pack, les dates disponibles et la référence de votre licence."
+        ],
+        [
+          "Renouvelez si vous en avez besoin",
+          "À l’expiration, vous pouvez renouveler si le contenu est encore commercialisé. Les vidéos publiées légalement pendant la période autorisée restent couvertes selon les conditions acceptées."
+        ]
+      ],
+      "closing": "Achetez la musique qui vous plaît et respectez les conditions de la licence choisie."
+    },
+    "artist": {
+      "title": "Bienvenue aux artistes sur Sonara Pack V1",
+      "lead": "La version officielle ouvre la vente de vos packs. Faites écouter vos extraits, publiez vos packs, puis partagez-les avec les personnes qui cherchent de la musique pour leurs projets.",
+      "stages": [
+        [
+          "Préparez vos ventes",
+          "Activez votre compte de paiement et complétez les vérifications demandées. Vérifiez que vous êtes autorisé à commercialiser les sons et les éléments que vous incluez."
+        ],
+        [
+          "Fixez le prix et la durée",
+          "Définissez le prix du pack et des morceaux vendus séparément. La licence reste commune au pack, mais la durée peut varier selon le morceau acheté. Une vente ne retire pas le pack du catalogue."
+        ],
+        [
+          "Précisez les usages autorisés",
+          "Vos clauses personnalisées passent par la modération avant publication. Les conditions acceptées lors d’un achat restent conservées : modifier la licence ne change pas les droits déjà accordés."
+        ],
+        [
+          "Suivez ce que reçoit l’acheteur",
+          "L’acheteur retrouve son achat et son certificat dans sa bibliothèque. Il peut retélécharger tant que sa licence est valide et renouveler si le contenu est encore commercialisé. Les vidéos déjà publiées légalement restent couvertes selon la licence acceptée."
+        ]
+      ],
+      "closing": "Préparez vos meilleures prods : une nouvelle ère musicale commence, et cette fois, on monte le son."
+    }
+  };
+
+  function openV1LaunchNotice(audience) {
+    if (!isV1Local() || !Object.hasOwn(V1_COPY, audience) || document.querySelector(NOTICE_SELECTOR)) return false;
+    const copy = V1_COPY[audience];
+    const previousFocus = document.activeElement;
+    const notice = document.createElement("section");
+    notice.className = "pre-v1-commercial-notice sonara-v1-launch-notice";
+    notice.dataset.announcementVersion = V1_VERSION;
+    notice.dataset.announcementAudience = audience;
+    notice.setAttribute("role", "dialog");
+    notice.setAttribute("aria-modal", "true");
+    notice.setAttribute("aria-labelledby", "sonara-v1-launch-title");
+    notice.setAttribute("aria-describedby", "sonara-v1-launch-lead");
+
+    notice.innerHTML = `
+      <div class="pre-v1-commercial-notice-card sonara-v1-launch-card">
+        <header class="sonara-v1-launch-head">
+          <span class="pre-v1-commercial-notice-eyebrow">VERSION OFFICIELLE · V1</span>
+          <button type="button" class="pre-v1-commercial-notice-close" aria-label="Fermer la notice">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <div class="sonara-v1-launch-scroll" tabindex="0" role="region" aria-label="Détails du lancement V1">
+          <h2 id="sonara-v1-launch-title">${copy.title}</h2>
+          <p id="sonara-v1-launch-lead" class="pre-v1-commercial-notice-lead">${copy.lead}</p>
+          <ol class="sonara-v1-launch-steps">${copy.stages.map(([title, detail], i) => `
+            <li><span class="sonara-v1-step-index" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span>
+              <div><h3>${title}</h3><p>${detail}</p></div>
+            </li>`).join("")}</ol>
+          <p class="sonara-v1-launch-closing">${copy.closing}</p>
+        </div>
+        <footer class="sonara-v1-launch-foot">
+          <button class="pre-v1-commercial-notice-action" type="button">Fermer</button>
+        </footer>
+      </div>`;
+    let closed = false;
+    function dismiss() {
+      if (closed) return;
+      closed = true;
+      closeNotice(notice, previousFocus);
+    }
+    const closeButton = notice.querySelector(".pre-v1-commercial-notice-close");
+    closeButton.addEventListener("click", dismiss);
+    notice.querySelector(".pre-v1-commercial-notice-action").addEventListener("click", dismiss);
+    notice.addEventListener("keydown", event => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        dismiss();
+      } else {
+        keepFocusInsideNotice(notice, event);
+      }
+    });
+    document.body.appendChild(notice);
+    document.body.classList.add("pre-v1-notice-open");
+    window.requestAnimationFrame(() => {
+      notice.classList.add("show");
+      closeButton.focus({ preventScroll: true });
+    });
+    window.SonaraI18n?.refresh?.();
+    return true;
+  }
+
+  async function showV1Launch({ explicitProfile }) {
+    if (!(await window.sonaraPageSessionReady) || !isV1Local()) return false;
+    const profile = getProfile(explicitProfile);
+    if (!profile || !getAccountKey(profile)) return false;
+    // Read/claim even for existing accounts. The version is independent of Pre-V1.
+    const apiUrl = getApiUrl();
+    if (!apiUrl || v1AnnouncementLoading || document.querySelector(NOTICE_SELECTOR)) return false;
+    if (document.hidden) {
+      document.addEventListener("visibilitychange", () => void showV1Launch({ explicitProfile }), { once: true });
+      return false;
+    }
+    v1AnnouncementLoading = true;
+    try {
+      const response = await fetch(`${apiUrl}/api/account/v1-launch-notice`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) return false;
+      const data = await response.json();
+      return data.version === V1_VERSION && data.show === true && openV1LaunchNotice(data.audience);
+    } catch {
+      return false;
+    } finally {
+      v1AnnouncementLoading = false;
+    }
+  }
+
   async function show({ audience = "user", profile: explicitProfile = null, delay = 650 } = {}) {
     const announcement = ANNOUNCEMENTS[audience];
     if (!announcement) return false;
@@ -355,6 +502,8 @@
     } catch {
       // SonaraCommercial conserve son fallback central PRE_V1.
     }
+
+    if (isV1Local()) return showV1Launch({ explicitProfile });
 
     if (window.SonaraCommercial?.getState?.().mode !== "PRE_V1") {
       return false;

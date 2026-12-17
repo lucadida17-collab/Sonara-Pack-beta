@@ -4762,3 +4762,58 @@ body.pack-page > .desktop-shell {
   position: relative;
   z-index: 1;
 }
+
+
+/* Full-pack CTA only, gated by the confirmed LOCAL V1 state. */
+.pack-mobile-full-actions { display: none; }
+@media (max-width: 899px) {
+  body.pack-page .pack-info > .pack-mobile-full-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  body.pack-page .pack-mobile-full-actions > .btn-acheter {
+    width: 100%;
+    min-width: 0;
+    min-height: 48px;
+    margin: 0;
+    padding: 8px 10px;
+    gap: 5px;
+    flex-wrap: wrap;
+    border-radius: 12px;
+    white-space: normal;
+    font-size: clamp(.8rem, 3.7vw, .94rem);
+  }
+  body.pack-page .pack-mobile-full-actions .pack-full-price {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  body.pack-page .pack-mobile-full-actions > .pack-share-button-mobile {
+    display: inline-flex;
+    width: 48px;
+    min-width: 48px;
+    min-height: 48px;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 12px;
+    background: rgba(15,26,41,.65);
+    color: #eef6ff;
+    box-shadow: none;
+  }
+  body.pack-page .pack-mobile-full-actions > .pack-share-button-mobile svg {
+    width: 20px;
+    height: 20px;
+  }
+  body.pack-page .pack-mobile-full-actions > button:focus-visible {
+    outline: 2px solid #79defa;
+    outline-offset: 3px;
+  }
+}

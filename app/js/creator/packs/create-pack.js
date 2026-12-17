@@ -137,6 +137,7 @@ function cloneCreatePackLicense(value) {
 
 let currentStep = 0;
 let createPackV2StoreEnabled = false;
+let createPackLocalV1Review = false;
 let saveTimer = null;
 let isSubmitting = false;
 let objectUrls = new Set();
@@ -158,6 +159,7 @@ const packData = {
   globalIsFree: false,
   globalPriceCustomized: false,
   license: createDefaultPackLicense(),
+  packLicenseTerm: "perpetual",
   rightsDeclarationAccepted: false,
   creationProcess: {
     humanCreationConfirmed: false, daw: "", instruments: [], plugins: [], midiPresent: false,
@@ -186,7 +188,7 @@ CreatePack.innerHTML = `
     <button type="button" class="step active" data-step="0">Pack</button>
     <button type="button" class="step" data-step="1">Contenu</button>
     <button type="button" class="step" data-step="2">Prix global</button>
-    <button type="button" class="step" data-step="3">Temps fort</button>
+    <button type="button" class="step" data-step="3">Contrôle audio</button>
     <button type="button" class="step" data-step="4">Licence</button>
   </section>
 
@@ -255,6 +257,7 @@ async function init() {
     CreatePack.innerHTML = '<section class="create-pack-error" role="alert">Impossible de vérifier le mode Sonara. Démarre le serveur de cet environnement et recharge cette page.</section>';
     return;
   }
+  createPackLocalV1Review = commercialState.environment === "local" && commercialState.mode === "COMMERCIAL";
   const v2State = await window.SonaraV2?.ready?.()
     || window.SonaraV2?.getState?.()
     || { enabled: false, storeEnabled: false };
@@ -326,8 +329,11 @@ function createEmptyTrack({ coverFile = null, coverMode = "pack" } = {}) {
     coverFile,
     audioFile: null,
     duration: 0,
+    licenseTerm: "inherit",
     previewMode: "auto",
     previewStart: 0,
+    listeningStart: 0,
+    listeningEnd: null,
     rightsInfo: defaultTrackRightsInfo()
   };
 }
@@ -446,8 +452,11 @@ function hydratePackData(saved) {
           coverFile: track.coverFile || null,
           audioFile: track.audioFile || null,
           duration: Number(track.duration) || 0,
+          licenseTerm: track.licenseTerm || "inherit",
           previewMode: track.previewMode === "manual" ? "manual" : "auto",
           previewStart: Math.max(0, Number(track.previewStart) || 0),
+          listeningStart: Number(track.listeningStart) || 0,
+          listeningEnd: typeof track.listeningEnd === 'number' ? track.listeningEnd : null,
           rightsInfo: normalizeDraftTrackRightsInfo(track.rightsInfo)
         }))
       : [createEmptyTrack()];
@@ -479,6 +488,7 @@ function hydratePackData(saved) {
   packData.globalIsFree = Boolean(saved.globalIsFree);
   packData.globalPriceCustomized = Boolean(saved.globalPriceCustomized);
   packData.license = cloneCreatePackLicense(saved.license);
+  packData.packLicenseTerm = saved.packLicenseTerm || "perpetual";
   packData.rightsDeclarationAccepted = Boolean(saved.rightsDeclarationAccepted);
   packData.creationProcess = {
     humanCreationConfirmed: Boolean(saved.creationProcess?.humanCreationConfirmed),
@@ -811,7 +821,13 @@ function renderIdentity() {
       return;
     }
 
-    packData.identity.coverFile = file;
+    try {
+      packData.identity.coverFile = await snapshotPackFile(file);
+    } catch {
+      showFieldError("identity-cover", "Impossible de lire la pochette : " + file.name + ".");
+      coverInput.value = "";
+      return;
+    }
     syncInheritedTrackCovers();
     syncInheritedResourceCovers();
     clearFieldError("identity-cover");
@@ -1260,6 +1276,29 @@ function renderTracks() {
   });
 }
 
+const importedPackFiles = new WeakSet();
+
+async function snapshotPackFile(file) {
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength === 0 || bytes.byteLength !== file.size) throw new Error("Fichier illisible.");
+  const copy = new File([bytes], file.name, { type: file.type, lastModified: file.lastModified });
+  importedPackFiles.add(copy);
+  return copy;
+}
+
+async function ensureReadablePackUploads(formData) {
+  for (const [, file] of formData) {
+    if (typeof file === "string" || importedPackFiles.has(file)) continue;
+    try {
+      if (!(await file.slice(0, 1).arrayBuffer()).byteLength) throw new Error("Fichier vide.");
+    } catch {
+      const error = new Error("Fichier illisible : " + file.name + ". Remplace uniquement ce fichier dans ton brouillon.");
+      error.code = "PACK_FILE_UNREADABLE";
+      throw error;
+    }
+  }
+}
+
 async function importMultipleTrackAudios(fileList) {
   const selectedFiles = Array.from(fileList || []);
   if (!selectedFiles.length) return;
@@ -1277,7 +1316,15 @@ async function importMultipleTrackAudios(fileList) {
     else validFiles.push(file);
   });
 
-  const accepted = validFiles.slice(0, availableSlots);
+  const accepted = [];
+  for (const file of validFiles) {
+    if (accepted.length >= availableSlots) break;
+    try {
+      accepted.push(await snapshotPackFile(file));
+    } catch {
+      rejected.push("Impossible de lire le fichier : " + file.name + ".");
+    }
+  }
   const durations = await Promise.all(accepted.map((file) => readAudioDuration(file)));
 
   accepted.forEach((file, acceptedIndex) => {
@@ -1616,8 +1663,17 @@ function bindTrackCards() {
         return;
       }
 
-      track.audioFile = file;
-      track.duration = await readAudioDuration(file);
+      try {
+        const copy = await snapshotPackFile(file);
+        track.audioFile = copy;
+        track.listeningStart = 0;
+        track.listeningEnd = null;
+        track.duration = await readAudioDuration(copy);
+      } catch {
+        showTrackError(card, "audio", "Impossible de lire le fichier : " + file.name + ".");
+        audioInput.value = "";
+        return;
+      }
       clearTrackError(card, "audio");
       renderTracks();
     });
@@ -1848,8 +1904,8 @@ function renderPreviewSettings() {
     <section class="step-panel create-preview-step">
       <header class="step-header">
         <p class="step-number">ÉTAPE 4 SUR 5</p>
-        <h2>Temps fort · Paramètres du pack</h2>
-        <p>${audioContent ? "Choisis librement les 30 secondes que les visiteurs entendront avant l'achat." : "Les aperçus audio concernent les packs musicaux uniquement."}</p>
+        <h2>Contrôle audio</h2>
+        <p>${audioContent ? "Règle séparément l’extrait public et l’écoute du morceau entier. Le téléchargement reste intact." : "Les aperçus audio concernent les packs musicaux uniquement."}</p>
       </header>
       ${audioContent ? `<div class="create-preview-track-list">
         ${packData.tracks.map((track, index) => {
@@ -1859,7 +1915,8 @@ function renderPreviewSettings() {
           const start = Math.min(max, Math.max(0, Number(track.previewStart) || 0));
           const manual = track.previewMode === "manual";
           return `<article class="create-preview-track" data-preview-index="${index}">
-            <div class="create-preview-track-head"><strong ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Morceau ${index + 1}`)}</strong><small>30 s maximum · Fondu 5 s au début et à la fin</small></div>
+            <div class="create-preview-track-head"><strong ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Morceau ${index + 1}`)}</strong></div>
+            <details class="create-audio-panel" data-short-panel><summary>Temps fort <small>Extrait public · 30 s maximum</small></summary>
             <div class="create-preview-modes" role="group" aria-label="Sélection du temps fort">
               <label><input type="radio" name="previewMode_${index}" value="auto" ${manual ? "" : "checked"}> Laisser Sonara choisir</label>
               <label><input type="radio" name="previewMode_${index}" value="manual" ${manual ? "checked" : ""}> Choisir mon passage</label>
@@ -1872,6 +1929,16 @@ function renderPreviewSettings() {
               <audio preload="none" data-preview-audio></audio>
             </div>
             <small class="create-preview-hint">${manual ? "Ton choix sera conservé à la publication. Le modérateur ne le remplacera pas." : "L'analyse automatique choisira le passage à la publication. La modération pourra l'ajuster."}</small>
+            </details>
+            <details class="create-audio-panel" data-listening-panel><summary>Écoute intégrale <small>Début et fin du morceau</small></summary>
+              <p>Ces repères s’appliquent au lecteur Sonara Pack, sans modifier le fichier téléchargé.</p>
+              <label>Début <output data-start-label></output><input type="range" min="0" step="0.01" value="0" data-start disabled></label>
+              <label>Fin <output data-end-label></output><input type="range" min="0" step="0.01" value="0" data-end disabled></label>
+              <button class="create-preview-listen" type="button" data-listen>Écouter le réglage</button>
+              <button class="create-preview-listen" type="button" data-reset>Revenir au morceau entier</button>
+              <p data-listen-status aria-live="polite"></p>
+              <audio preload="metadata" data-full-audio></audio>
+            </details>
           </article>`;
         }).join("")}
       </div>` : ""}
@@ -1884,6 +1951,63 @@ function renderPreviewSettings() {
   missionCard.querySelectorAll("[data-preview-index]").forEach(card => {
     const track = packData.tracks[Number(card.dataset.previewIndex)];
     const player = card.querySelector("[data-preview-audio]");
+    const panel = card.querySelector("[data-listening-panel]");
+    const full = card.querySelector("[data-full-audio]");
+    const first = card.querySelector("[data-start]");
+    const last = card.querySelector("[data-end]");
+    const listen = card.querySelector("[data-listen]");
+    const timeLabel = seconds => previewTimeLabel(seconds) + "," + String(Math.floor(seconds * 100 + 1e-6) % 100).padStart(2, "0");
+    const duration = () => Math.floor(Math.max(0, (Number.isFinite(full.duration) && full.duration > 0) ? full.duration : (Number(track.duration) || 0)) * 100) / 100;
+    const sync = (rawStart, rawEnd) => {
+      const total = duration();
+      const gap = Math.min(0.1, total);
+      const end = rawEnd == null ? total : Math.min(total, Math.max(gap, Number(rawEnd) || 0));
+      const start = Math.max(0, Math.min(end - gap, Number(rawStart) || 0));
+      first.disabled = last.disabled = !total;
+      first.max = String(Math.max(0, end - gap));
+      last.min = String(start + gap);
+      last.max = String(total);
+      first.value = String(start);
+      last.value = String(end);
+      card.querySelector("[data-start-label]").textContent = timeLabel(start);
+      card.querySelector("[data-end-label]").textContent = timeLabel(end);
+      if (total) {
+        track.listeningStart = Math.round(start * 100) / 100;
+        track.listeningEnd = end >= total ? null : Math.round(end * 100) / 100;
+      }
+    };
+    const loadFull = () => {
+      if (!full.getAttribute("src") && track.audioFile) full.src = createObjectUrl(track.audioFile);
+    };
+    sync(track.listeningStart, track.listeningEnd);
+    full.addEventListener("loadedmetadata", () => sync(track.listeningStart, track.listeningEnd));
+    first.addEventListener("input", () => { full.pause(); sync(first.value, track.listeningEnd); });
+    last.addEventListener("input", () => { full.pause(); sync(track.listeningStart, last.value); });
+    for (const control of [first, last]) control.addEventListener("change", () => void saveDraftNow());
+    panel.addEventListener("toggle", () => { if (panel.open) loadFull(); else full.pause(); });
+    card.querySelector("[data-short-panel]").addEventListener("toggle", e => { if (!e.currentTarget.open) player.pause(); });
+    card.querySelector("[data-reset]").addEventListener("click", () => {
+      full.pause();
+      track.listeningStart = 0;
+      track.listeningEnd = null;
+      sync(0, null);
+      void saveDraftNow();
+    });
+    listen.addEventListener("click", () => {
+      if (!full.paused) { full.pause(); return; }
+      if (!track.audioFile) return;
+      missionCard.querySelectorAll("audio").forEach(other => { if (other !== full) other.pause(); });
+      loadFull();
+      full.currentTime = track.listeningStart || 0;
+      const status = card.querySelector("[data-listen-status]");
+      status.textContent = "";
+      full.play().catch(() => { status.textContent = "Impossible de lire ce morceau."; });
+    });
+    full.addEventListener("play", () => { listen.textContent = "Mettre en pause"; });
+    for (const event of ["pause", "ended"]) full.addEventListener(event, () => { listen.textContent = "Écouter le réglage"; });
+    full.addEventListener("timeupdate", () => {
+      if (track.listeningEnd != null && full.currentTime >= track.listeningEnd) full.pause();
+    });
     const range = card.querySelector("[data-preview-range]");
     const input = card.querySelector("[data-preview-number]");
     const label = card.querySelector("[data-preview-label]");
@@ -1911,6 +2035,7 @@ function renderPreviewSettings() {
     input.addEventListener("change", () => syncStart(input.value));
     card.querySelector("[data-preview-listen]").addEventListener("click", () => {
       if (!track.audioFile) return;
+      missionCard.querySelectorAll("audio").forEach(other => { if (other !== player) other.pause(); });
       if (!player.src) player.src = createObjectUrl(track.audioFile);
       player.pause();
       player.currentTime = Number(track.previewStart) || 0;
@@ -1929,11 +2054,13 @@ function renderPreviewSettings() {
   missionCard.querySelector(".next-btn").addEventListener("click", () => {currentStep = 4; render();});
 }
 
+const CREATE_PACK_LICENSE_PLATFORMS = [["youtube","YouTube",""],["tiktok","TikTok",""],["instagram","Instagram",""],["twitch","Twitch",""]];
+
 function createPackLicenseCheckboxGroup(items, values, type) {
   return items.map(([key, title, description]) => `
     <label class="create-license-choice ${values[key] ? "is-active" : ""}">
       <input type="checkbox" name="${type}_${key}" ${values[key] ? "checked" : ""}>
-      <span class="create-license-choice-mark" aria-hidden="true">${type === "permission" ? "✓" : "−"}</span>
+      <span class="create-license-choice-mark" aria-hidden="true">${type === "restriction" ? "−" : "✓"}</span>
       <span>
         <strong>${escapeHtml(title)}</strong>
         <small>${escapeHtml(description)}</small>
@@ -1963,6 +2090,9 @@ function readCreatePackLicenseForm(form) {
     restrictions: Object.fromEntries(
       CREATE_PACK_LICENSE_RESTRICTIONS.map(([key]) => [key, data.get(`restriction_${key}`) === "on"])
     ),
+    ...(form.querySelector("[data-license-platforms]") ? {
+      allowedPlatforms: CREATE_PACK_LICENSE_PLATFORMS.map(([key]) => key).filter(key => data.has("platform_" + key))
+    } : {}),
     customPermissions: String(data.get("customPermissions") || "")
       .split("\n").map((item) => item.trim()).filter(Boolean),
     customRestrictions: String(data.get("customRestrictions") || "")
@@ -1980,6 +2110,7 @@ function createPackLicensePreviewItems(items, values, customItems) {
 
 function updateCreatePackLicensePreview(form) {
   const license = readCreatePackLicenseForm(form);
+  if (createPackLocalV1Review) window.SonaraLocalLicenseValidation.show(form, window.SonaraLocalLicenseValidation.issues(license));
   const preview = document.querySelector(".create-license-preview");
   if (!preview) return;
 
@@ -2019,8 +2150,15 @@ function updateCreatePackLicensePreview(form) {
   requestAnimationFrame(() => window.SonaraI18n?.refresh?.());
 }
 
+function syncCreateDurationForm(form) {
+  if(!createPackLocalV1Review || !isAudioContent() || !form?.elements.packLicenseTerm) return;
+  const terms=window.SonaraLicenseDuration.read(form,packData.tracks);
+  packData.packLicenseTerm=terms.pack;
+  packData.tracks.forEach(t=>{t.licenseTerm=terms.tracks[String(t.id)]||'inherit';});
+}
 function syncCreatePackLicenseForm(form) {
   packData.license = readCreatePackLicenseForm(form);
+  syncCreateDurationForm(form);
   clearFieldError("license");
   updateCreatePackLicensePreview(form);
 }
@@ -2033,7 +2171,7 @@ function bindCreatePackLicenseForm(form) {
     });
   });
 
-  form.querySelectorAll("input, textarea").forEach((field) => {
+  form.querySelectorAll("input, textarea, select").forEach((field) => {
     field.addEventListener("input", () => syncCreatePackLicenseForm(form));
     field.addEventListener("change", () => syncCreatePackLicenseForm(form));
   });
@@ -2201,12 +2339,14 @@ function renderLicense() {
             <button class="create-license-reset" type="button">Licence Sonara par défaut</button>
           </div>
 
+          ${createPackLocalV1Review ? '<div class="local-license-errors" data-local-license-errors data-i18n-whole-text role="alert" hidden></div>' : ""}
           <label class="create-license-name">
             <span>Nom de la licence</span>
-            <input name="licenseName" maxlength="90" value="${escapeHtml(license.name)}" required>
+            <input name="licenseName" maxlength="90" value="${escapeHtml(createPackLocalV1Review && license.name === "Licence standard Sonara" ? "" : license.name)}" ${createPackLocalV1Review ? 'placeholder="Licence standard Sonara"' : "required"}>
             <small>Ce nom sera visible par l’acheteur.</small>
           </label>
 
+          ${createPackLocalV1Review && isAudioContent() && window.SonaraLicenseDuration ? window.SonaraLicenseDuration.fields({packTerm:packData.packLicenseTerm,tracks:packData.tracks.map(t=>({...t,term:t.licenseTerm}))}) : ""}
           <fieldset class="create-license-fieldset">
             <legend>Utilisations autorisées</legend>
             <div class="create-license-choice-grid">
@@ -2214,6 +2354,13 @@ function renderLicense() {
             </div>
           </fieldset>
 
+          ${createPackLocalV1Review && isAudioContent() ? `<fieldset class="create-license-fieldset" data-license-platforms>
+            <legend>Plateformes autorisées</legend>
+            <p>Toutes sont autorisées par défaut. Décoche celles où ce pack ne peut pas être utilisé.</p>
+            <div class="create-license-choice-grid">
+              ${createPackLicenseCheckboxGroup(CREATE_PACK_LICENSE_PLATFORMS, Object.fromEntries(CREATE_PACK_LICENSE_PLATFORMS.map(([key]) => [key, license.allowedPlatforms?.includes(key) ?? true])), "platform")}
+            </div>
+          </fieldset>` : ""}
           <fieldset class="create-license-fieldset is-danger">
             <legend>Utilisations interdites</legend>
             <div class="create-license-choice-grid">
@@ -2316,11 +2463,11 @@ function renderLicense() {
         ${renderSummaryRow(isAudioContent() ? "Tracks" : "Ressources", String(isAudioContent() ? packData.tracks.length : packData.resources.length))}
         ${createPackV2StoreEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
         ${renderSummaryRow("Prix global", packData.globalIsFree ? "Gratuit" : `${normalizePrice(packData.globalPrice).toFixed(2)} €`)}
-        ${renderSummaryRow("Licence", license.name)}
+        ${renderSummaryRow("Licence", license.name, createPackLocalV1Review && license.name !== "Licence standard Sonara")}
       </section>
 
       <small class="field-error" data-error="license"></small>
-      <section class="submit-error" hidden></section>
+      <section class="submit-error" data-i18n-whole-text hidden></section>
 
       <div class="actions">
         <button type="button" class="prev-btn">Retour</button>
@@ -2351,6 +2498,10 @@ function renderLicense() {
     syncCreatePackLicenseForm(form);
     syncTrackRightsForm(form);
     syncHumanCreationForm(form);
+    if (createPackLocalV1Review) {
+      const issues = window.SonaraLocalLicenseValidation.issues(packData.license);
+      if (issues.length) { window.SonaraLocalLicenseValidation.show(form, issues, true); return; }
+    }
     packData.rightsDeclarationAccepted = Boolean(form.elements.rightsDeclarationAccepted?.checked);
     submitPack();
   });
@@ -2362,11 +2513,11 @@ function primaryAudienceLabel(value) {
   return "Les deux";
 }
 
-function renderSummaryRow(label, value) {
+function renderSummaryRow(label, value, userContent = false) {
   return `
     <div>
       <span>${label}</span>
-      <strong>${escapeHtml(value || "Manquant")}</strong>
+      <strong ${userContent ? "data-user-content" : ""}>${escapeHtml(value || "Manquant")}</strong>
     </div>
   `;
 }
@@ -2624,6 +2775,7 @@ async function submitPack() {
       });
     }
 
+    await ensureReadablePackUploads(formData);
     submissionLoader?.setStatus("Tes fichiers sont envoyés à Sonara…");
 
     const response = await sendPackFormData(formData, submissionLoader);
@@ -2637,11 +2789,8 @@ async function submitPack() {
     }
 
     if (!response.ok) {
-      throw new Error(
-        result.message ||
-        result.error ||
-        "Le pack n’a pas pu être envoyé."
-      );
+      const error = new Error(result.message || result.error || "Le pack n’a pas pu être envoyé.");
+      error.code = result.code; error.issues = result.issues; throw error;
     }
 
     submissionLoader?.setStatus("Pack confirmé · finalisation…");
@@ -2652,8 +2801,13 @@ async function submitPack() {
     return;
   } catch (error) {
     submissionLoader?.close();
-    submitError.hidden = false;
-    submitError.textContent = createPackTranslate(error.message);
+    if (createPackLocalV1Review && error.code === "LICENSE_CONTRADICTION") {
+      window.SonaraLocalLicenseValidation.show(document.querySelector(".create-license-editor"), error.issues?.length ? error.issues : [{code:"INVALID"}], true);
+    } else {
+      submitError.hidden = false;
+      submitError.textContent = createPackTranslate(error.message);
+      window.SonaraI18n?.refresh?.();
+    }
     submitButton.disabled = false;
     submitButton.textContent = createPackTranslate("Envoyer à la modération");
     isSubmitting = false;
@@ -2750,6 +2904,7 @@ function buildFinalPack() {
     categorie: getDistributionCategories(packData.identity.categorie),
     downloadPage: `app/pages/catalog/download.html?id=${packId}`,
     paymentReady: false,
+    ...(createPackLocalV1Review && isAudioContent() ? {localV1LicenseTerms:{pack:packData.packLicenseTerm||'perpetual',tracks:Object.fromEntries(packData.tracks.map((t,i)=>[`${packId}-${i+1}`,t.licenseTerm||'inherit']))}} : {}),
     tracks: isAudioContent() ? packData.tracks.map((track, index) => {
       const usesPackCover = trackUsesPackCover(track);
       const effectiveCover = getEffectiveTrackCover(track);
@@ -2770,6 +2925,8 @@ function buildFinalPack() {
         previewStart: track.previewMode === "manual" ? Math.max(0, Number(track.previewStart) || 0) : 0,
         previewFadeIn: 5,
         previewFadeOut: 5,
+        listeningStart: track.listeningStart || 0,
+        listeningEnd: track.listeningEnd ?? null,
         rightsInfo: normalizeDraftTrackRightsInfo(track.rightsInfo),
         duration: track.duration || 0
       };
@@ -3264,6 +3421,7 @@ async function persistCurrentScreen() {
     const licenseForm = document.querySelector(".create-license-editor");
     if (licenseForm) {
       packData.license = readCreatePackLicenseForm(licenseForm);
+      syncCreateDurationForm(licenseForm);
       syncTrackRightsForm(licenseForm);
       syncHumanCreationForm(licenseForm);
       packData.rightsDeclarationAccepted = Boolean(licenseForm.elements.rightsDeclarationAccepted?.checked);

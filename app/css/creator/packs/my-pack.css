@@ -870,6 +870,11 @@ textarea:focus-visible {
   gap: 11px;
 }
 
+.sonara-listening-editor {padding:.65rem .8rem;border:1px solid rgba(151,194,255,.25);border-radius:12px;min-width:0;}
+.sonara-listening-editor summary {cursor:pointer;font-weight:650;}
+.sonara-listening-editor summary small {display:inline-block;margin-left:.4rem;font-weight:400;}
+.sonara-listening-editor label {margin:.75rem 0;}
+.sonara-listening-editor > small {display:block;line-height:1.45;}
 .my-pack-track-editor {
   margin: 0;
   padding: 15px;

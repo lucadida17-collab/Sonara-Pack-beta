@@ -462,6 +462,7 @@ function renderBankPage(
     </button>
 
     ${bankStatusMarkup(account)}
+    <p class="bank-guide-link"><a href="/app/pages/guides/stripe-artistes.html">Besoin d’aide ? Guide Stripe et virements pour les artistes</a></p>
 
     ${isV1LocalBankActive()
       ? bankLegalMarkup()

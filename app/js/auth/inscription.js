@@ -318,12 +318,19 @@ async function checkRegistrationFieldAvailability(form, field) {
       : field === "pseudo"
         ? rawValue !== ""
         : field === "phone"
-          ? normalizeLoginPhone(rawValue) !== ""
-          : rawValue.length >= PASSWORD_MIN_LENGTH && rawValue.length <= PASSWORD_MAX_LENGTH;
+          ? /^[0-9]+$/.test(rawValue)
+          : rawValue.length >= PASSWORD_MIN_LENGTH && rawValue.length <= PASSWORD_MAX_LENGTH && /[0-9]/.test(rawValue);
 
   if (!canCheck) {
+    if (field === "phone" && rawValue) {
+      setFieldMessage(input, "Saisis uniquement des chiffres, sans espaces.", "error");
+    } else if (field === "mail" && rawValue) {
+      setFieldMessage(input, "Saisis une adresse e-mail valide, avec un @.", "error");
+    } else if (field === "password" && rawValue.length >= PASSWORD_MIN_LENGTH && !/[0-9]/.test(rawValue)) {
+      setFieldMessage(input, "Ajoute au moins un chiffre au mot de passe.", "error");
+    }
     form._registrationAvailability[field] =
-      field === "phone" && !input.required && !normalizeLoginPhone(rawValue)
+      field === "phone" && !input.required && !rawValue
         ? "valid"
         : "unknown";
     form._updateRegistrationSubmitState?.();
@@ -434,6 +441,15 @@ function createLoginLiveVerifier({
         const data = await response.json();
         if (currentRequest !== requestId) return;
 
+        if (data.code === "ACCOUNT_BANNED") {
+          state.pending = false;
+          setMessage(mailInput, "Ce compte a été banni définitivement.", "error");
+          setMessage(passwordInput);
+          setMessage(phoneInput);
+          publish();
+          showPermanentBanDialog({ mail, password, appealUntil: data.appealUntil, banReason: data.banReason });
+          return;
+        }
         const checks = data.checks || {};
         state.mail = checks.mail === true;
         state.phone = checks.phone === true;
@@ -506,6 +522,168 @@ async function verifyRegistrationCode({ mail, code }) {
   return verifyData.verificationToken;
 }
 
+function showPermanentBanDialog({ mail, password, appealUntil, banReason, locked = false }) {
+  if (document.getElementById("sonara-permanent-ban")) return;
+  const dialog = document.createElement("dialog");
+  dialog.id = "sonara-permanent-ban";
+  dialog.setAttribute("aria-labelledby", "sonara-permanent-ban-title");
+  dialog.innerHTML = `
+    <div class="ban-identity">
+      <svg class="ban-mark" viewBox="0 0 48 48" fill="none" aria-hidden="true" focusable="false">
+        <rect x="1" y="1" width="46" height="46" rx="12" stroke="currentColor" stroke-opacity=".6"/>
+        <path d="M16 16l16 16m0-16L16 32" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+      </svg>
+      <span class="ban-brand">Sonara Sanction</span>
+    </div>
+    <h2 id="sonara-permanent-ban-title">Vous êtes banni définitivement</h2>
+    <p>Vous ne pouvez plus vous connecter à ce compte. Vous pouvez contester la décision auprès de Sonara Pack.</p>
+    <section class="ban-reason" aria-labelledby="sonara-ban-reason-title" hidden>
+      <h3 id="sonara-ban-reason-title">Motif du bannissement</h3>
+      <p data-ban-reason></p>
+    </section>
+    ${locked ? `<div data-appeal-identity hidden>
+      <label>Adresse e-mail <input type="email" name="appealEmail" autocomplete="username"></label>
+      <label>Mot de passe <input type="password" name="appealPassword" autocomplete="current-password"></label>
+    </div>` : ""}
+    <button type="button" data-appeal-start>Contester la décision</button>
+    <form data-appeal-code hidden>
+      <label>Code reçu par e-mail <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+      <button type="submit">Valider le code</button>
+    </form>
+    <form data-appeal-message hidden>
+      <label>Justification de votre contestation <textarea name="message" minlength="10" maxlength="2000" placeholder="Expliquez pourquoi vous demandez un réexamen." required></textarea></label>
+      <button type="submit">Envoyer la contestation</button>
+    </form>
+    <p role="status" aria-live="polite"></p>
+    ${locked ? "" : '<button type="button" data-close>Fermer</button>'}`;
+  const reason = dialog.querySelector("[data-ban-reason]");
+  reason.textContent = typeof banReason === "string" ? banReason.trim() : "";
+  reason.parentElement.hidden = !reason.textContent;
+  const start = dialog.querySelector("[data-appeal-start]");
+  const close = dialog.querySelector("[data-close]");
+  const identity = dialog.querySelector("[data-appeal-identity]");
+  if (locked) dialog.addEventListener("cancel", event => event.preventDefault());
+  const deadline = Date.parse(appealUntil);
+  if (Number.isFinite(deadline)) {
+    const notice = document.createElement("p");
+    const expired = Date.now() >= deadline;
+    start.hidden = expired;
+    notice.textContent = expired ? "Le délai de 30 jours pour contester est expiré." : "Vous pouvez contester jusqu’au " + new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" }).format(deadline) + ". Sans contestation, le bannissement ne pourra plus être levé.";
+    start.before(notice);
+  }
+  const status = dialog.querySelector("[role=status]");
+  const codeForm = dialog.querySelector("[data-appeal-code]");
+  const messageForm = dialog.querySelector("[data-appeal-message]");
+  const verify = codeForm.querySelector('button[type="submit"]');
+  const submit = messageForm.querySelector('button[type="submit"]');
+  let verificationToken;
+  let identityOpened = false;
+  async function post(path, body) {
+    const res = await fetch(API_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || data.error || "Action impossible.");
+    return data;
+  }
+  start.addEventListener("click", async () => {
+    if (identity && !identityOpened) {
+      identityOpened = true;
+      identity.hidden = false;
+      start.textContent = "Envoyer un code par e-mail";
+      identity.querySelector("input").focus();
+      return;
+    }
+    if (identity) {
+      mail = identity.querySelector('[name="appealEmail"]').value.trim();
+      password = identity.querySelector('[name="appealPassword"]').value;
+    }
+    start.disabled = true;
+    try {
+      await post("/api/login/ban-appeal", { mail, password });
+      verificationToken = undefined;
+      messageForm.hidden = true;
+      if (identity) identity.hidden = true;
+      codeForm.elements.code.value = "";
+      codeForm.hidden = false;
+      start.textContent = "Renvoyer le code";
+      status.textContent = "Un code a été envoyé à votre adresse e-mail.";
+      codeForm.elements.code.focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally { start.disabled = false; }
+  });
+  codeForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (start.disabled || verify.disabled) return;
+    verify.disabled = true;
+    start.disabled = true;
+    try {
+      const result = await post("/api/account-security/verify-code", {
+        mail, code: codeForm.elements.code.value.trim(), purpose: "ban-appeal"
+      });
+      if (!result.verificationToken) throw new Error("Impossible de valider le code.");
+      verificationToken = result.verificationToken;
+      codeForm.hidden = true;
+      start.hidden = true;
+      messageForm.hidden = false;
+      status.textContent = "Code validé. Vous pouvez maintenant expliquer votre contestation.";
+      messageForm.elements.message.focus();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      verify.disabled = false;
+      start.disabled = false;
+    }
+  });
+  messageForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!verificationToken || submit.disabled) return;
+    submit.disabled = true;
+    try {
+      await post("/api/login/ban-appeal", {
+        mail, password, verificationToken, message: messageForm.elements.message.value.trim()
+      });
+      verificationToken = undefined;
+      messageForm.hidden = true;
+      start.hidden = true;
+      status.textContent = "Votre contestation a été transmise à l’équipe Sonara Pack.";
+      (close || status).focus();
+    } catch (error) {
+      status.textContent = error.message;
+      start.textContent = "Demander un nouveau code";
+      start.hidden = false;
+    } finally { submit.disabled = false; }
+  });
+  close?.addEventListener("click", () => dialog.close());
+  const previousTitle = document.title;
+  const titleData = document.documentElement.dataset;
+  const previousOriginalTitle = titleData.sonaraOriginalTitle;
+  const tabIcons = Array.from(document.head.querySelectorAll('link[rel~="icon"]'), link => ({
+    link, href: link.getAttribute("href"), type: link.getAttribute("type")
+  }));
+  dialog.addEventListener("close", () => {
+    document.title = previousTitle;
+    if (previousOriginalTitle === undefined) delete titleData.sonaraOriginalTitle;
+    else titleData.sonaraOriginalTitle = previousOriginalTitle;
+    for (const { link, href, type } of tabIcons) {
+      if (href === null) link.removeAttribute("href"); else link.setAttribute("href", href);
+      if (type === null) link.removeAttribute("type"); else link.setAttribute("type", type);
+    }
+    dialog.remove();
+  }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  document.title = "Sonara Sanction";
+  titleData.sonaraOriginalTitle = "Sonara Sanction";
+  for (const { link } of tabIcons) {
+    link.setAttribute("type", "image/svg+xml");
+    link.setAttribute("href", "/assets/image/sonara-sanction.svg");
+  }
+}
+
 async function sendLoginVerificationCode({ mail, password, phone }) {
   const response = await fetch(`${API_URL}/api/login/send-code`, {
     method: "POST",
@@ -515,7 +693,7 @@ async function sendLoginVerificationCode({ mail, password, phone }) {
   const data = await response.json();
 
   if (!response.ok || !data.success) {
-    throw new Error(data.error || data.message || "Impossible d'envoyer le code.");
+    throw Object.assign(new Error(data.error || data.message || "Impossible d'envoyer le code."), { code: data.code, appealUntil: data.appealUntil, banReason: data.banReason });
   }
 
   return data;
@@ -572,7 +750,8 @@ function setupRegistrationSubmitProtection(form, submitSelector) {
   };
   form._registrationRequestIds = { mail: 0, pseudo: 0, password: 0, phone: 0 };
   form._registrationWaitingForCode = false;
-  form._registrationOriginalButtonText = submitButton.textContent;
+  form._registrationOriginalButtonText = "Envoyer le code";
+  submitButton.textContent = form._registrationOriginalButtonText;
 
   const availabilityTimers = {};
 
@@ -587,7 +766,7 @@ function setupRegistrationSubmitProtection(form, submitSelector) {
     const password = watchedFields.password?.value || "";
     const passwordValid =
       password.length >= PASSWORD_MIN_LENGTH &&
-      password.length <= PASSWORD_MAX_LENGTH;
+      password.length <= PASSWORD_MAX_LENGTH && /[0-9]/.test(password);
 
     const allCheckedAndAvailable = Object.values(
       form._registrationAvailability
@@ -626,7 +805,7 @@ function setupRegistrationSubmitProtection(form, submitSelector) {
       }
       form._blockedRegistrationFields.delete(field);
       form._registrationAvailability[field] =
-        field === "phone" && !input.required && !normalizeLoginPhone(input.value)
+        field === "phone" && !input.required && !input.value.trim()
           ? "valid"
           : "unknown";
 
@@ -766,6 +945,12 @@ function validatePasswordInput(input) {
       `Le mot de passe ne peut pas dépasser ${PASSWORD_MAX_LENGTH} caractères.`,
       "error"
     );
+    input.focus();
+    return false;
+  }
+
+  if (!/[0-9]/.test(value)) {
+    setFieldMessage(input, "Ajoute au moins un chiffre au mot de passe.", "error");
     input.focus();
     return false;
   }
@@ -979,7 +1164,7 @@ btnLogin.addEventListener("click", () =>{
             title="Date de naissance">
               <input type="email" placeholder="Email" class="formulaire mail-input" required>
               <input type="password" placeholder="Mot de passe" class="formulaire password-input" minlength="8" maxlength="128" required>
-              <input type="tel" placeholder="Téléphone facultatif" class="formulaire phone-input">
+              <input type="tel" placeholder="Téléphone facultatif" class="formulaire phone-input" inputmode="numeric" pattern="[0-9]+">
                <input type="text" placeholder="Nom d’artiste"class="formulaire pseudo-input"  required>
 
                    <div class="profile-upload">
@@ -1097,8 +1282,6 @@ btnLogin.addEventListener("click", () =>{
           if (imageProfileInput && imageProfileInput.files[0]) {
             formData.append("imageProfile", imageProfileInput.files[0]);
           }
-
-          console.log(profile)
           await submitRegistration({
             form: userForm,
             formData,
@@ -1137,7 +1320,7 @@ btnLogin.addEventListener("click", () =>{
         <input type="text" placeholder="Adresse complète" class="formulaire adress-input" required>
         <input type="email" placeholder="Email" class="formulaire mail-input" required>
         <input type="password" placeholder="Mot de passe"class="formulaire password-input" minlength="8" maxlength="128" required>
-        <input type="tel" placeholder="Téléphone" class="formulaire phone-input"  required>
+        <input type="tel" placeholder="Téléphone" class="formulaire phone-input" inputmode="numeric" pattern="[0-9]+"  required>
         <input type="text" placeholder="Nom d’artiste"class="formulaire pseudo-input"  required>
    
             
@@ -1309,7 +1492,7 @@ btnLogin.addEventListener("click", () =>{
         <input type="text" placeholder="Adresse complète" class="formulaire adress-input" required>
         <input type="email" placeholder="Email" class="formulaire mail-input" required>
         <input type="password" placeholder="Mot de passe" class="formulaire password-input" minlength="8" maxlength="128" required>
-        <input type="tel" placeholder="Téléphone" class="formulaire phone-input" required>
+        <input type="tel" placeholder="Téléphone" class="formulaire phone-input" inputmode="numeric" pattern="[0-9]+" required>
         <input type="text" placeholder="Nom d’artiste" class="formulaire pseudo-input" required>
    
         <div class="profile-upload">
@@ -1457,8 +1640,255 @@ btnLogin.addEventListener("click", () =>{
   });
 }
 
+function renderPasswordReset(initialMail = "") {
+  chaosPage.innerHTML = `
+    <section class="btn-login"><button type="button" class="password-reset-back login-btn">Retour à la connexion</button></section>
+    <section class="form">
+      <section class="chaos-hero">
+        <h1>Mot de passe oublié ?</h1>
+        <p>Recevez un code par e-mail pour choisir un nouveau mot de passe.</p>
+      </section>
+      <form class="form-login password-reset-form">
+        <label>Adresse e-mail
+          <input type="email" name="mail" autocomplete="email" required maxlength="254" aria-describedby="reset-mail-error"><small id="reset-mail-error" hidden>Entre une adresse e-mail valide, par exemple nom@exemple.fr.</small>
+        </label>
+        <fieldset hidden>
+          <label>Code reçu par e-mail
+            <input name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+          </label>
+          <label>Nouveau mot de passe
+            <span class="reset-password-wrap"><input id="reset-field-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="password-reset-hint reset-password-error"><button type="button" class="reset-eye" data-reset-eye="password" data-subject="le nouveau mot de passe" aria-controls="reset-field-password" aria-pressed="false" aria-label="Afficher le nouveau mot de passe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path class="reset-eye-on" d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle class="reset-eye-on" cx="12" cy="12" r="2.5"/><path class="reset-eye-off" d="M3 3l18 18M10 6.2C16 5 20.5 9.5 22 12a17 17 0 0 1-3.4 3.8M6.3 7.6A17 17 0 0 0 2 12c2 3.4 6 6 10 6 1.3 0 2.5-.2 3.6-.6"/></svg></button></span>
+          </label>
+          <small id="password-reset-hint">8 caractères minimum, dont un chiffre.</small><small id="reset-password-error" class="password-reset-error" role="status" hidden></small>
+          <label>Confirmer le mot de passe
+            <span class="reset-password-wrap"><input id="reset-field-confirm" name="confirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="reset-confirm-error"><button type="button" class="reset-eye" data-reset-eye="confirm" data-subject="la confirmation du mot de passe" aria-controls="reset-field-confirm" aria-pressed="false" aria-label="Afficher la confirmation du mot de passe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path class="reset-eye-on" d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle class="reset-eye-on" cx="12" cy="12" r="2.5"/><path class="reset-eye-off" d="M3 3l18 18M10 6.2C16 5 20.5 9.5 22 12a17 17 0 0 1-3.4 3.8M6.3 7.6A17 17 0 0 0 2 12c2 3.4 6 6 10 6 1.3 0 2.5-.2 3.6-.6"/></svg></button></span>
+          </label>
+          <small id="reset-confirm-error" class="password-reset-error" role="status" hidden></small><button type="button" class="password-reset-link" data-resend>Renvoyer le code</button>
+        </fieldset>
+        <button type="submit" class="login password-reset-submit" disabled>Envoyer un code</button>
+        <p role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  `;
+
+  const form = chaosPage.querySelector(".password-reset-form");
+  const { mail, code, password, confirm } = form.elements;
+  const details = form.querySelector("fieldset");
+  const submit = form.querySelector("[type=submit]");
+  const resend = form.querySelector("[data-resend]");
+  const status = form.querySelector("[role=status]");
+  mail.value = initialMail;
+  mail.focus();
+  let complete = false;
+  let busy = false;
+  let edited = false;
+  const mailError = form.querySelector("#reset-mail-error");
+  const passwordError = form.querySelector("#reset-password-error");
+  const confirmError = form.querySelector("#reset-confirm-error");
+  let rejectedPassword = false;
+  let previousPasswordValue = password.value;
+  let previousCodeValue = code.value;
+  let verifiedCandidate = false;
+  let lastPreview = null;
+  let previewTimer;
+  let previewRevision = 0;
+  let codeRejected = false;
+  function cancelPreview() {
+    clearTimeout(previewTimer);
+    previewRevision++;
+    lastPreview = null;
+  }
+  function scheduleCandidatePreview() {
+    const candidate = password.value;
+    const pin = code.value;
+    if (busy || rejectedPassword || verifiedCandidate || codeRejected ||
+        candidate.length < 8 || candidate.length > 128 || !/\d/.test(candidate) ||
+        !/^\d{6}$/.test(pin)) return;
+    if (lastPreview?.candidate === candidate && lastPreview?.pin === pin) return;
+    lastPreview = { candidate, pin };
+    const revision = ++previewRevision;
+    previewTimer = setTimeout(async () => {
+      if (!form.isConnected || complete || busy || revision !== previewRevision) return;
+      try {
+        await post("check", { mail: mail.value, code: pin, password: candidate });
+        if (form.isConnected && !complete && !busy && candidate === password.value && pin === code.value && revision === previewRevision)
+          verifiedCandidate = true;
+      } catch (error) {
+        if (!form.isConnected || complete || busy || candidate !== password.value || pin !== code.value || revision !== previewRevision) return;
+        if (error.reason === "PASSWORD_REUSED") rejectedPassword = true;
+        if (error.reason === "RESET_CODE_INVALID") {
+          codeRejected = true;
+          code.setAttribute("aria-invalid", "true");
+          status.dataset.tone = "error";
+          status.textContent = error.message;
+        }
+      }
+      if (revision === previewRevision && form.isConnected && !complete && !busy) syncNewPassword();
+    }, 500);
+  }
+  const eyeButtons = [...form.querySelectorAll("[data-reset-eye]")];
+  const setEye = (button, visible) => {
+    const input = form.elements[button.dataset.resetEye];
+    input.type = visible ? "text" : "password";
+    button.setAttribute("aria-pressed", String(visible));
+    button.setAttribute("aria-label", (visible ? "Masquer " : "Afficher ") + button.dataset.subject);
+  };
+  eyeButtons.forEach(button => button.addEventListener("click", () => {
+    setEye(button, button.getAttribute("aria-pressed") !== "true");
+  }));
+  function showFieldError(input, messageNode, message) {
+    input.setAttribute("aria-invalid", String(Boolean(message)));
+    messageNode.textContent = message;
+    messageNode.hidden = !message;
+  }
+  function syncNewPassword() {
+    const value = password.value;
+    if (value !== previousPasswordValue || code.value !== previousCodeValue) {
+      if (code.value !== previousCodeValue) {
+        codeRejected = false;
+        code.setAttribute("aria-invalid", "false");
+        if (status.dataset.tone === "error") { status.textContent = ""; delete status.dataset.tone; }
+      }
+      previousCodeValue = code.value;
+      verifiedCandidate = false;
+      cancelPreview();
+      rejectedPassword = false;
+      previousPasswordValue = value;
+    }
+    const valid = value.length >= 8 && value.length <= 128 && /\d/.test(value);
+    if (value) form.querySelector("#password-reset-hint").hidden = true;
+    const message = rejectedPassword ? "Ce mot de passe a déjà été utilisé. Choisis-en un nouveau."
+      : value && !valid ? "Mot de passe incomplet." : "";
+    const acceptedFormat = valid && !rejectedPassword;
+    showFieldError(password, passwordError, message);
+    password.dataset.passwordState = acceptedFormat && verifiedCandidate ? "valid" : "";
+    return acceptedFormat;
+  }
+  function syncConfirmation() {
+    const matches = confirm.value === password.value;
+    showFieldError(confirm, confirmError, confirm.value && !matches ? "Les deux mots de passe ne correspondent pas." : "");
+    confirm.dataset.passwordState = matches && confirm.value && confirm.value.length >= 8 && /\d/.test(confirm.value) ? "valid" : "";
+    return matches;
+  }
+  const syncPasswordFields = () => {
+    if (details.hidden || complete) return;
+    syncNewPassword();
+    syncConfirmation();
+    scheduleCandidatePreview();
+  };
+  for (const event of ["input", "change", "focusin", "focusout", "animationstart"]) {
+    form.addEventListener(event, syncPasswordFields);
+  }
+  const autofillCheck = setInterval(() => {
+    if (!form.isConnected || complete) { clearInterval(autofillCheck); return; }
+    if (document.hasFocus()) syncPasswordFields();
+  }, 300);
+  function syncResetEmail(markEdited = false) {
+    if (markEdited) edited = true;
+    const value = mail.value.trim();
+    const valid = mail.validity.valid && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    const invalid = details.hidden && !complete && edited && value.length > 0 && !valid;
+    mailError.hidden = !invalid;
+    mail.setAttribute("aria-invalid", String(invalid));
+    submit.disabled = busy || (!complete && details.hidden && !valid);
+    resend.disabled = busy;
+    return valid;
+  }
+  for (const event of ["input", "change", "blur"]) {
+    mail.addEventListener(event, () => syncResetEmail(true));
+  }
+  for (const delay of [0, 120, 400, 900, 1600]) {
+    setTimeout(() => { if (form.isConnected) syncResetEmail(); }, delay);
+  }
+  syncResetEmail();
+
+  async function post(stage, body) {
+    const response = await fetch(API_URL + "/api/auth/password-reset/" + stage, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      const error = new Error(data.message || "Impossible de poursuivre. Réessayez.");
+      error.reason = data.reason;
+      throw error;
+    }
+    return data;
+  }
+
+  async function sendCode() {
+    const data = await post("start", { mail: mail.value });
+    status.textContent = data.message;
+    details.hidden = false;
+    mail.readOnly = true;
+    code.required = password.required = confirm.required = true;
+    submit.textContent = "Réinitialiser le mot de passe";
+    code.value = "";
+    syncNewPassword();
+    code.focus();
+  }
+
+  async function run(action) {
+    if (busy) return;
+    cancelPreview();
+    busy = true;
+    syncResetEmail();
+    status.textContent = ""; delete status.dataset.tone;
+    try {
+      await action();
+    } catch (error) {
+      if (error.reason === "PASSWORD_REUSED" || error.message === "Choisissez un mot de passe différent de l'ancien.") {
+        rejectedPassword = true;
+        syncNewPassword();
+        password.focus();
+        return;
+      }
+      status.dataset.tone = "error";
+      status.textContent = error instanceof TypeError || error instanceof SyntaxError
+        ? "Le service est indisponible. Réessayez dans un instant."
+        : error.message;
+    } finally {
+
+      busy = false; syncResetEmail();
+    }
+  }
+
+  chaosPage.querySelector(".password-reset-back").addEventListener("click", renderLogin);
+  resend.addEventListener("click", () => run(sendCode));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (complete) return renderLogin();
+    if (details.hidden) { if (syncResetEmail(true)) return run(sendCode); return; }
+    if (!syncNewPassword()) { password.focus(); return; }
+    if (!syncConfirmation()) {
+      confirm.focus();
+      return;
+    }
+    run(async () => {
+      const data = await post("finish", { mail: mail.value, code: code.value, password: password.value });
+      status.dataset.tone = "success"; status.textContent = data.message;
+      code.value = password.value = confirm.value = "";
+      eyeButtons.forEach(button => { setEye(button, false); button.hidden = true; });
+      code.closest("label").hidden = true;
+      resend.hidden = true;
+      details.disabled = true;
+      password.dataset.passwordState = confirm.dataset.passwordState = "valid";
+      showFieldError(password, passwordError, "");
+      showFieldError(confirm, confirmError, "");
+      complete = true;
+      submit.textContent = "Revenir à la connexion";
+      window.setTimeout(() => { if (form.isConnected && complete) renderLogin(); }, 1800);
+    });
+  });
+}
+
 function renderLogin() {
   chaosPage.innerHTML = `
+  <button type="button" class="login-recovery-trigger" data-password-reset ${typeof IS_LOCAL !== "undefined" && IS_LOCAL ? "" : "hidden disabled"}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="4.25"/><path d="m11 11 8 8m-3-3 2-2m-5-1 2-2" stroke-linecap="round"/></svg>
+    <span>Mot de passe oublié ?</span>
+  </button>
   <section class="btn-login">
   <button class="login-btn"><i data-lucide="user-plus"></i><span>S'inscrire</span></button>
   </section>
@@ -1479,9 +1909,7 @@ Connectez-vous à votre compte Sonara Pack.
         <input type="password" placeholder="Mot de passe" class="formulaire password-input" minlength="8" maxlength="128" autocomplete="current-password" required>
         <input type="tel" placeholder="Téléphone" class="formulaire phone-input" autocomplete="tel" required>
 </section>
-
-
-              <button type="submit" class="login" disabled>Envoyer le code de vérification</button>
+             <button type="submit" class="login" disabled>Envoyer le code de vérification</button>
             </form>
 </section>
 
@@ -1499,6 +1927,9 @@ Connectez-vous à votre compte Sonara Pack.
   const mailInput = loginForm.querySelector(".mail-input");
   const passwordInput = loginForm.querySelector(".password-input");
   const phoneInput = loginForm.querySelector(".phone-input");
+  if (typeof IS_LOCAL !== "undefined" && IS_LOCAL) {
+    chaosPage.querySelector("[data-password-reset]").addEventListener("click", () => renderPasswordReset(mailInput.value));
+  }
 
   const codeField = document.createElement("div");
   codeField.className = "registration-validation-field login-code-field";
@@ -1627,7 +2058,7 @@ Connectez-vous à votre compte Sonara Pack.
       const data = await response.json();
 
       if (!response.ok || !data.success || !data.account) {
-        throw new Error(data.error || "Connexion impossible.");
+        throw Object.assign(new Error(data.error || "Connexion impossible."), { code: data.code });
       }
 
       const connectedProfile =
@@ -1661,6 +2092,14 @@ Connectez-vous à votre compte Sonara Pack.
       window.location.href =
         getAccountRedirect(connectedProfile);
     } catch (error) {
+      if (error.code === "ACCOUNT_BANNED") {
+        waitingForCode = false;
+        codeField.hidden = true;
+        codeInput.value = "";
+        loginBtn.textContent = "Envoyer le code de vérification";
+        showPermanentBanDialog({ mail, password, appealUntil: error.appealUntil, banReason: error.banReason });
+        return;
+      }
       console.error("Erreur connexion sécurisée :", error);
 
       if (waitingForCode) {
@@ -1776,6 +2215,24 @@ async function startInscriptionPage() {
       params.get("mode") || ""
     ).toLowerCase();
 
+  if (mode === "ban") {
+    try {
+      const notice = await window.SonaraSession?.checkBanNotice?.();
+      if (notice) {
+        showPermanentBanDialog({ appealUntil: notice.appealUntil, banReason: notice.banReason, locked: true });
+        return;
+      }
+      window.location.replace("/app/pages/auth/inscription.html");
+      return;
+    } catch {
+      const message = document.createElement("p");
+      message.setAttribute("role", "status");
+      message.textContent = "Impossible de vérifier la décision. Actualisez la page pour réessayer.";
+      document.body.append(message);
+      return;
+    }
+  }
+
   const sharedPackRedirect =
     normalizeSharedPackRedirect(
       params.get("redirect")
@@ -1863,12 +2320,57 @@ async function startInscriptionPage() {
     return;
   }
 
-  if (mode === "login") {
-    renderLogin();
-    return;
-  }
+  if (mode === "login") renderLogin();
+  else renderChoicePage();
+  showModerationOutcome();
+}
 
-  renderChoicePage();
+function showModerationOutcome() {
+  const code = sessionStorage.getItem("sonaraModerationOutcome");
+  sessionStorage.removeItem("sonaraModerationOutcome");
+  const outcomes = new Map([
+    ["BAN_LIFTED", ["Votre bannissement a été levé", "Accès au compte rétabli", "Vous pouvez de nouveau vous connecter à ce compte."]],
+    ["ACCOUNT_SUSPENDED", ["Votre compte reste suspendu", "Accès au compte suspendu", "Vous ne pouvez pas vous connecter à ce compte tant que la suspension est en vigueur."]],
+    ["ACCOUNT_ACCESS_DENIED", ["L’accès à ce compte n’a pas été rétabli", "Connexion à ce compte non autorisée", "Vous ne pouvez pas vous connecter à ce compte. Cette décision n’autorise pas à contourner une sanction."]],
+    ["ACCOUNT_PENDING", ["Votre compte est en attente", "Accès en attente de validation", "Attendez la validation de ce compte avant de vous y connecter."]]
+  ]);
+  const outcome = outcomes.get(code);
+  if (!outcome) return;
+  const [heading, result, nextStep] = outcome;
+  const notice = document.createElement("aside");
+  notice.className = "ban-lifted-notice";
+  notice.setAttribute("role", "status");
+  const icon = document.createElement("span");
+  icon.className = "ban-lifted-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = code === "BAN_LIFTED" ? "\u2713" : "!";
+  const copy = document.createElement("div");
+  const title = document.createElement("strong");
+  title.textContent = heading;
+  const decision = document.createElement("p");
+  decision.textContent = "Décision de la modération : " + result + ".";
+  const detail = document.createElement("p");
+  detail.textContent = nextStep;
+  copy.append(title, decision, detail);
+  notice.append(icon, copy);
+  document.body.prepend(notice);
+  let remaining = 20_000;
+  let visibleSince = null;
+  let timer;
+  function syncTimer() {
+    clearTimeout(timer);
+    if (visibleSince !== null) remaining -= performance.now() - visibleSince;
+    visibleSince = null;
+    if (remaining <= 0) {
+      notice.remove();
+      document.removeEventListener("visibilitychange", syncTimer);
+    } else if (!document.hidden) {
+      visibleSince = performance.now();
+      timer = setTimeout(syncTimer, remaining);
+    }
+  }
+  document.addEventListener("visibilitychange", syncTimer);
+  syncTimer();
 }
 
 startInscriptionPage();

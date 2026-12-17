@@ -1467,6 +1467,17 @@ function removeFileIfExists(filePath) {
   }
 }
 
+function normalizeListeningBounds(track, duration) {
+  const start = track.listeningStart == null ? 0 : track.listeningStart;
+  const end = track.listeningEnd == null ? null : track.listeningEnd;
+  if (start === 0 && end === null) return { listeningStart: 0, listeningEnd: null };
+  if (!Number.isFinite(duration) || duration <= 0 ||
+      !Number.isFinite(start) || start < 0 ||
+      (end !== null && (!Number.isFinite(end) || end > duration)) ||
+      (end ?? duration) - start < 0.099) return null;
+  return { listeningStart: start, listeningEnd: end };
+}
+
 async function validatePendingPackRequest(req) {
   if (!req.body?.packData) {
     return {
@@ -1974,13 +1985,24 @@ function escapeRegex(value) {
 function validateNewAccountFields(profile) {
   const fieldErrors = {};
   const password = String(profile.password || "");
+  const mail = String(profile.mail ?? "").trim();
+  const phone = String(profile.phone ?? "");
 
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    fieldErrors.password = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`;
-  } else if (password.length > PASSWORD_MAX_LENGTH) {
-    fieldErrors.password = `Le mot de passe ne peut pas dépasser ${PASSWORD_MAX_LENGTH} caractères.`;
+  if (profile.password !== undefined) {
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      fieldErrors.password = `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères.`;
+    } else if (password.length > PASSWORD_MAX_LENGTH) {
+      fieldErrors.password = `Le mot de passe ne peut pas dépasser ${PASSWORD_MAX_LENGTH} caractères.`;
+    } else if (!/[0-9]/.test(password)) {
+      fieldErrors.password = "Le mot de passe doit contenir au moins un chiffre.";
+    }
   }
-
+  if (profile.mail !== undefined && !/^[^\s@]+@[^\s@]+$/.test(mail)) {
+    fieldErrors.mail = "Saisis une adresse e-mail valide, avec un @.";
+  }
+  if (phone && !/^[0-9]+$/.test(phone)) {
+    fieldErrors.phone = "Saisis uniquement des chiffres, sans espaces.";
+  }
   return fieldErrors;
 }
 
@@ -2273,7 +2295,7 @@ async function isPhoneAlreadyUsed(phone) {
 }
 
 async function collectRemoteDuplicateErrors({ mail, pseudo, password, phone }) {
-  const fieldErrors = validateNewAccountFields({ password });
+  const fieldErrors = validateNewAccountFields({ mail, password, phone });
   if (mail && (await isMailAlreadyUsed(mail)))
     fieldErrors.mail = "Cette adresse e-mail est déjà utilisée.";
   if (pseudo && (await isPseudoAlreadyUsed(pseudo)))
@@ -2492,7 +2514,7 @@ app.post("/api/register", upload.any(), async (req, res) => {
     }
 
     const normalizedMail = normalizeMail(profile.mail);
-    const fieldErrors = validateNewAccountFields(profile);
+    const fieldErrors = validateNewAccountFields({ ...profile, mail: profile.mail ?? '', password: profile.password ?? '' });
 
     if (await isMailAlreadyUsed(normalizedMail)) {
       fieldErrors.mail = "Vous avez déjà un compte avec cette adresse e-mail.";
@@ -2735,7 +2757,7 @@ app.post("/api/accounts", upload.any(), async (req, res) => {
     }
 
     const normalizedMail = normalizeMail(profile.mail);
-    const fieldErrors = validateNewAccountFields(profile);
+    const fieldErrors = validateNewAccountFields({ ...profile, mail: profile.mail ?? '', password: profile.password ?? '' });
 
     if (await isMailAlreadyUsed(normalizedMail)) {
       fieldErrors.mail = "Vous avez déjà un compte avec cette adresse e-mail.";
@@ -4755,7 +4777,6 @@ app.patch(
       const updates = {};
       const now = new Date().toISOString();
       let requestedTracks = null;
-      let contentChanged = false;
       let audioVersionsUpdated = 0;
 
       if (req.body?.tracksData !== undefined) {
@@ -4793,7 +4814,6 @@ app.patch(
               message: "Le titre du pack est invalide.",
             });
         }
-        if (title !== String(pack.title || "")) contentChanged = true;
         updates.title = title;
       }
 
@@ -4825,8 +4845,16 @@ app.patch(
             );
           }
 
-          if (title !== String(track.title || "")) contentChanged = true;
           track.title = title;
+          if (!Object.hasOwn(requestedTrack, "listeningStart") && !Object.hasOwn(requestedTrack, "listeningEnd")) return;
+          const replacing = Array.isArray(req.files) && req.files.some(file => file.fieldname === "trackAudio_" + trackIndex);
+          if (replacing) return; // A new MP3 clears the old timeline.
+          const duration = Number(track.audioDuration) || Number(track.duration);
+          const listening = normalizeListeningBounds(requestedTrack, duration);
+          if (!listening) throw Object.assign(new Error(
+            "Le début et la fin de l’écoute intégrale sont invalides pour le morceau " + (trackIndex + 1) + "."
+          ), { statusCode: 422 });
+          Object.assign(track, listening);
         });
       }
 
@@ -4885,7 +4913,7 @@ app.patch(
         track.originalFileHashAlgorithm = "SHA-256";
         track.originalFileHashComputedAt = now;
         track.fingerprintStatus = FINGERPRINT_STATUS;
-        Object.assign(track, preview);
+        Object.assign(track, preview, { listeningStart: 0, listeningEnd: null });
         replacements.push({
           index: trackIndex,
           file,
@@ -4893,7 +4921,6 @@ app.patch(
           previousDownloadZip,
         });
         audioVersionsUpdated += 1;
-        contentChanged = true;
       }
 
       const oldR2Keys = [];
@@ -4962,7 +4989,7 @@ app.patch(
       updates.updatedAt = now;
       const previousStatus = String(pack.status || "draft").toLowerCase();
       const moderationRequired =
-        contentChanged && ["approved", "pending"].includes(previousStatus);
+        audioVersionsUpdated > 0 && ["approved", "pending"].includes(previousStatus);
 
       if (moderationRequired) {
         if (previousStatus === "approved") {
@@ -5767,14 +5794,21 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
         const usesPackCover = track?.coverMode !== "custom";
         const trackCoverFile = fileByField.get(`trackCover_${index}`);
         const trackAudioFile = fileByField.get(`trackAudio_${index}`);
+        const analyzed = await analyzeAudioPreview(trackAudioFile.path);
+        const listening = normalizeListeningBounds(track, Number(analyzed.audioDuration));
+        if (!listening) return res.status(422).json({
+          success: false,
+          message: "Repères d’écoute intégrale invalides pour le morceau " + (index + 1) + ".",
+        });
         const trackCoverKey = usesPackCover
           ? packCoverKey
           : await uploadToR2(trackCoverFile, "tracks/covers");
         const trackAudioKey = await uploadToR2(trackAudioFile, "tracks/audio");
         const originalFileHash = await hashFileSha256(trackAudioFile.path);
-        const preview = applyCreatorPreview(track, await analyzeAudioPreview(trackAudioFile.path), track.duration);
+        const preview = applyCreatorPreview(track, analyzed, track.duration);
         preparedTracks.push({
           ...track,
+          ...listening,
           coverPack: trackCoverKey,
           audioName: trackAudioKey,
           audioVersion: 1,

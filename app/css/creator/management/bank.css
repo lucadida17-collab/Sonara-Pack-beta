@@ -431,3 +431,6 @@ body.bank-page :is(button, input, select, a):focus-visible {
 
   .creator-settings-btn { right: 12px; }
 }
+
+.bank-guide-link { width: min(100%, 800px); margin: 24px auto 0; text-align: center; }
+.bank-guide-link a { color: #a4edf2; text-underline-offset: .2em; }

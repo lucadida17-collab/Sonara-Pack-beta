@@ -201,7 +201,18 @@ function buildPlaylistLicenseManifest(pack = {}) {
   }));
 }
 
+function renderPurchaseDurationBadge(duration = 'perpetual') {
+  const badge = document.querySelector('[data-sonara-purchase-duration-badge]');
+  if (!badge) return;
+  const label = window.SonaraLicenseDuration?.labels?.[duration];
+  badge.innerHTML = duration !== 'perpetual' && label
+    ? `<i data-lucide="clock"></i><strong><b data-i18n-whole-text>Durée</b> : <b data-i18n-whole-text>${escapePackLicenseHtml(label)}</b></strong>`
+    : '<i data-lucide="infinity"></i>Durée permanente';
+}
+
 function renderPlaylistLicenseNotice(pack) {
+  renderPurchaseDurationBadge();
+  const termNotice=document.querySelector("[data-sonara-purchase-duration]");if(termNotice){termNotice.hidden=true;termNotice.innerHTML='';}
   const tracks = Array.isArray(pack?.tracks) ? pack.tracks : [];
   const normalized = tracks.map((track) => ({ track, license: normalizePackLicense(track?.license) }));
   const groups = new Map();
@@ -308,6 +319,28 @@ function renderPackLicenseNotice(pack, selectedItem = null) {
   const price = document.querySelector(".notice-license-price");
   const confirmation = document.querySelector(".notice-license-confirmation");
 
+  const termEnabled=window.SonaraLicenseDuration?.localMode?.() && !pack.isAutoPlaylist && ['', 'audio'].includes(String(pack.contentType||'audio').toLowerCase());
+  const purchaseDuration = termEnabled
+    ? window.SonaraLicenseDuration.term(pack, selectedItem && selectedItem !== pack ? selectedItem.id : null)
+    : 'perpetual';
+  renderPurchaseDurationBadge(purchaseDuration);
+  let termNotice=document.querySelector('[data-sonara-purchase-duration]');
+  if(!termNotice && confirmation){termNotice=document.createElement('div');termNotice.dataset.sonaraPurchaseDuration='';confirmation.before(termNotice);}
+  if(termNotice){termNotice.hidden=!termEnabled;termNotice.innerHTML=termEnabled?`<p data-i18n-whole-text>${escapePackLicenseHtml(window.SonaraLicenseDuration.ruleText)}</p>`:'';}
+  let platformNotice = document.querySelector("[data-sonara-purchase-platforms]");
+  if (!platformNotice && confirmation) {
+    platformNotice = document.createElement("p");
+    platformNotice.dataset.sonaraPurchasePlatforms = "";
+    confirmation.before(platformNotice);
+  }
+  if (platformNotice) {
+    const labels = {youtube:"YouTube",tiktok:"TikTok",instagram:"Instagram",twitch:"Twitch"};
+    const allowed = Array.isArray(license.allowedPlatforms)
+      ? license.allowedPlatforms.filter(key => Object.hasOwn(labels, key)).map(key => labels[key]) : null;
+    platformNotice.hidden = !termEnabled || allowed === null;
+    platformNotice.textContent = allowed ? "Plateformes autorisées parmi YouTube, TikTok, Instagram et Twitch : " +
+      (allowed.join(", ") || "aucune") + "." : "";
+  }
   if (title) title.textContent = license.name || "Licence d’utilisation";
   if (packLabel) packLabel.textContent = itemTitle;
   if (price) {
@@ -629,6 +662,7 @@ async function startStripePayment() {
       "sonaraStripePurchase",
       JSON.stringify({
         ...payload,
+        ...(window.SonaraLicenseDuration?.localMode?.(commercialState) && ['', 'audio'].includes(String(packData?.contentType||'audio').toLowerCase()) ? {acceptedDuration:window.SonaraLicenseDuration.term(packData,selectedTrackId)} : {}),
         returnUrl: window.location.href,
         licenseVersion: Number(packData?.license?.version || 1),
         licenseId: String(packData?.license?.id || `${selectedPackId}:license:v${Number(packData?.license?.version || 1)}`),
@@ -1670,6 +1704,7 @@ async function shareCurrentPack() {
 
 function bindPackShareButton() {
   document.querySelectorAll(".pack-share-button").forEach((button) => {
+    window.SonaraShareIcon?.apply(button);
     button.addEventListener("click", (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -1881,6 +1916,15 @@ function renderPack() {
     const packActionLabel = preV1
       ? "Télécharger gratuitement"
       : futurePackPrice;
+    const fullPrice = Number(String(futurePackPrice).replace(/\s*€\s*$/, "").replace(",", "."));
+    const mobileFullPurchase = window.SonaraLicenseDuration?.localMode?.() === true &&
+      !packData.isAutoPlaylist && Number.isFinite(fullPrice) && fullPrice > 0;
+    const mobileFullPrice = mobileFullPurchase
+      ? escapePackLicenseHtml(new Intl.NumberFormat("fr-FR", {
+          style: "currency", currency: "EUR", minimumFractionDigits: 0, maximumFractionDigits: 2
+        }).format(fullPrice))
+      : "";
+
     const plannedPriceMarkup = preV1 && futurePackPrice && futurePackPrice !== "Gratuit"
       ? `<small class="pre-v1-price-note">Prix prévu : ${futurePackPrice}</small>`
       : "";
@@ -1931,15 +1975,26 @@ function renderPack() {
               )}" class="artist-image">
               ${packArtistRewardBadgeMarkup(packData.artistProfile)}`}
           <p class="artist">${packData.isAutoPlaylist ? "Playlist faite par Sonara" : (packData.artistProfile?.name || packData.artist)}</p>
-          <button class="btn-acheter">${packActionLabel}</button>
+          ${mobileFullPurchase ? "" : `<button class="btn-acheter">${packActionLabel}</button>`}
         </div>
+        ${mobileFullPurchase ? `
+        <div class="pack-mobile-full-actions">
+          <button type="button" class="btn-acheter">
+            <span data-i18n-whole-text>Acheter le pack</span><span class="pack-full-price">· ${mobileFullPrice}</span>
+          </button>
+          <button class="pack-share-button pack-share-button-mobile" type="button" aria-label="Partager" title="Partager">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M13 5h6v6m0-6-8 8m5 1v5H5V8h5"/>
+            </svg>
+          </button>
+        </div>` : `
         <button class="pack-share-button pack-share-button-mobile" type="button" aria-label="Partager" title="Partager">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3v12"></path>
             <path d="m8 7 4-4 4 4"></path>
             <path d="M5 10v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-9"></path>
           </svg>
-        </button>
+        </button>`}
          <button class="btn-acheter-desktop">${packActionLabel}</button>
          ${plannedPriceMarkup}
       </div>
@@ -2246,6 +2301,10 @@ async function initializePackPage() {
       loadPack({ render: false })
     ]);
     renderPack();
+    if(params.get('renewLicense')==='1' && window.SonaraLicenseDuration?.localMode?.() && !packData?.isAutoPlaylist && ['', 'audio'].includes(String(packData?.contentType||'audio').toLowerCase())) {
+      const item=trackId?packData.tracks?.find(t=>String(t.id)===String(trackId)):packData;
+      if(item){selectedPackId=packData.id;selectedTrackId=trackId||null;selectedPurchaseType=trackId?'track':'pack';openPackLicenseNotice(item);}
+    }
     finishPackLoading("Pack prêt");
   } catch (error) {
     console.error("Erreur ouverture du pack :", error);

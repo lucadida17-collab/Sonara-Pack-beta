@@ -331,6 +331,71 @@ console.info(`[Sonara API] ${SONARA_ENV} -> ${API_URL}`);
 
 const SonaraSession = (() => {
   const TOKEN_KEY = "sonaraSessionToken";
+  const BAN_TOKEN_KEY = "sonaraBanNoticeToken";
+  const BAN_URL = "/app/pages/auth/inscription.html?mode=ban";
+  let banCheck = null;
+  let noticeToken = localStorage.getItem(BAN_TOKEN_KEY) || "";
+
+  function redirectToBan() {
+    if (location.pathname + location.search !== BAN_URL) location.replace(BAN_URL);
+  }
+
+  function leaveBanNotice(decision = "") {
+    if (location.pathname === BAN_URL.split("?")[0] &&
+        new URLSearchParams(location.search).get("mode") === "ban") {
+      if (decision) sessionStorage.setItem("sonaraModerationOutcome", decision);
+      location.replace("/app/pages/auth/inscription.html");
+    }
+  }
+
+  async function checkBanNotice() {
+    if (!IS_LOCAL) return null;
+    if (banCheck) return banCheck;
+    const token = localStorage.getItem(BAN_TOKEN_KEY) || noticeToken || getToken();
+    if (!token) return null;
+    banCheck = (async () => {
+      const res = await routedFetch(`${API_URL}/api/auth/ban-notice`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000)
+      });
+      if (res.status === 200 || res.status === 204) {
+        const decision = res.status === 200 ? (await res.json()).code : "";
+        const storedNoticeToken = localStorage.getItem(BAN_TOKEN_KEY);
+        if ((storedNoticeToken || noticeToken) === token) {
+          noticeToken = "";
+          if (storedNoticeToken === token) localStorage.removeItem(BAN_TOKEN_KEY);
+          leaveBanNotice(decision);
+        }
+        return null;
+      }
+      if (res.status !== 403) throw new Error("Vérification du bannissement indisponible.");
+      const notice = await res.json();
+      if (notice.code !== "ACCOUNT_BANNED") return null;
+      noticeToken = token;
+      localStorage.setItem(BAN_TOKEN_KEY, token);
+      clear();
+      redirectToBan();
+      return notice;
+    })().finally(() => { banCheck = null; });
+    return banCheck;
+  }
+
+  if (IS_LOCAL) {
+    const pollBan = () => { void checkBanNotice().catch(() => {}); };
+    setInterval(() => { if (!document.hidden) pollBan(); }, 2500);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollBan(); });
+    window.addEventListener("pageshow", pollBan);
+    window.addEventListener("storage", event => {
+      if (event.key !== BAN_TOKEN_KEY) return;
+      if (event.newValue) {
+        noticeToken = event.newValue;
+        redirectToBan();
+      } else if (event.oldValue && noticeToken === event.oldValue) {
+        pollBan();
+      }
+    });
+  }
   // À ce stade window.fetch utilise uniquement l'API de l'environnement courant.
   const routedFetch = window.fetch.bind(window);
 
@@ -486,6 +551,7 @@ const SonaraSession = (() => {
   return Object.freeze({
     clear,
     getToken,
+    checkBanNotice,
     logout,
     persist,
     restore

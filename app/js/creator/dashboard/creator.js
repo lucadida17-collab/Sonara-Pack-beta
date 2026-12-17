@@ -56,6 +56,10 @@ creatorPage.innerHTML = `
 
     </button>
 
+      <a class="creator-action" style="text-decoration:none" href="/app/pages/user/profile/settings/appeals.html">
+      <span class="creator-action-icon"><i data-lucide="message-square" class="svg-create-pack" aria-hidden="true"></i></span>
+      <span class="creator-action-copy"><strong>Mes contestations</strong><small>Suivre vos demandes de réexamen</small></span>
+    </a>
   </section>
 
   <section class="creator-missions" aria-labelledby="creator-missions-title">
@@ -190,6 +194,7 @@ const createPackBtn = document.querySelector(".crée-un-pack");
 const creatorAccountKey = profile.accountId || profile.id || "unknown";
 const creatorStripeAnimationKey = `sonaraCreatorStripeAnimationV5355:${creatorAccountKey}`;
 let creatorCanCreatePack = false;
+let creatorUnlockNoticeShown = false;
 let creatorStripeVerificationPromise = null;
 
 function isCreatorPreV1() {
@@ -320,8 +325,10 @@ function waitForApiUrl(timeout = 5000) {
 }
 
 function showCreatorUnlockPopup() {
-  const existingPopup = document.querySelector(".creator-unlock-popup");
-  if (existingPopup) existingPopup.remove();
+  if (creatorUnlockNoticeShown || localStorage.getItem(creatorStripeAnimationKey) === "true") return;
+
+  creatorUnlockNoticeShown = true;
+  localStorage.setItem(creatorStripeAnimationKey, "true");
 
   const popup = document.createElement("section");
   popup.className = "creator-unlock-popup";
@@ -384,7 +391,6 @@ function removeCreatePackLockPermanently({ animate = false } = {}) {
   window.setTimeout(() => {
     createPackBtn.classList.remove("is-unlocking");
     lockOverlay?.remove();
-    localStorage.setItem(creatorStripeAnimationKey, "true");
     showCreatorUnlockPopup();
   }, 1150);
 }

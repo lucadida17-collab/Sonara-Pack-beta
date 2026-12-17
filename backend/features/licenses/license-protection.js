@@ -153,6 +153,7 @@ function buildCanonicalLicenseText(pack) {
     `restrictions=${enabledRestrictions.join(",")}`,
     `customPermissions=${(license.customPermissions || []).join(" | ")}`,
     `customRestrictions=${(license.customRestrictions || []).join(" | ")}`,
+    ...(license.allowedPlatforms ? [`allowedPlatforms=${license.allowedPlatforms.join(",")}`] : []),
     `customTerms=${license.customTerms || ""}`
   ];
 
@@ -334,7 +335,7 @@ class EvidenceStore {
 
 function createLicenseProtection(options = {}) {
   const environment = text(options.environment || "local", 20).toLowerCase();
-  const store = new EvidenceStore({
+  const store = (environment === "local" && options.store) || new EvidenceStore({
     environment,
     dataDir: options.dataDir,
     collection: options.collection
@@ -524,10 +525,10 @@ function createLicenseProtection(options = {}) {
     });
   }
 
-  async function prepareDownload({ rootUserId, accountId, pack, trackId = null, resourceId = null, acceptanceId = null, source = "download_page" }) {
+  async function prepareDownload({ rootUserId, accountId, pack, trackId = null, resourceId = null, acceptanceId = null, paidGrant = null, skipLatestAcceptance = false, source = "download_page" }) {
     let acceptance = acceptanceId
       ? await store.findOne({ recordType: "LICENSE_ACCEPTANCE", acceptanceId: text(acceptanceId, 220) })
-      : await findLatestAcceptance({ accountId, packId: pack?.id, trackId, resourceId });
+      : (environment === "local" && skipLatestAcceptance ? null : await findLatestAcceptance({ accountId, packId: pack?.id, trackId, resourceId }));
 
     if (acceptanceId && !acceptance) {
       const error = new Error("Acceptation de licence introuvable.");
@@ -561,6 +562,10 @@ function createLicenseProtection(options = {}) {
       throw error;
     }
 
+    // LOCAL V1 only: the offer/paid grant is additional evidence, not a rewrite of historical snapshots.
+    if (environment === 'local' && paidGrant && (paidGrant.acceptanceId !== acceptance?.acceptanceId || paidGrant.accountId !== text(accountId,180) || paidGrant.packId !== text(pack?.id,180))) {
+      const error = new Error('Droits acquis incohérents.'); error.code='LICENSE_PAYMENT_INVALID'; throw error;
+    }
     const legacyLicenseRecord = !acceptance;
     if (!acceptance) {
       await ensureLegacyDownload({ rootUserId, accountId, pack, trackId, resourceId });
@@ -606,6 +611,7 @@ function createLicenseProtection(options = {}) {
       licenseHash: acceptance?.licenseHash || null,
       licenseSnapshotId: acceptance?.licenseSnapshotId || null,
       licenseTextSnapshot: snapshot?.licenseText || null,
+      ...(environment === 'local' && paidGrant ? {paidGrantId:paidGrant.id, purchaseDuration:paidGrant.term, licenseValidFrom:paidGrant.paidAt, licenseExpiresAt:paidGrant.expiresAt, durationRule:paidGrant.rule,effectiveLicenseText:paidGrant.effectiveLicenseText,effectiveLicenseHash:paidGrant.effectiveLicenseHash} : {}),
       files,
       originalFileHash: files.length === 1 ? files[0].originalFileHash : null,
       originalFileHashes: files,
@@ -654,6 +660,7 @@ function createLicenseProtection(options = {}) {
   }
 
   async function consumeDownloadToken(rawToken) {
+    if (environment === "local" && typeof store.consumeToken === "function") return store.consumeToken(rawToken);
     const inspected = await inspectDownloadToken(rawToken);
     if (!inspected.ok) return inspected;
     const receipt = inspected.receipt;
@@ -911,6 +918,7 @@ function createLicenseProtection(options = {}) {
 }
 
 module.exports = {
+  EvidenceStore,
   CURRENT_LICENSE_VERSION,
   RIGHTS_DECLARATION_VERSION,
   LEGAL_TEXT_REVIEW_REQUIRED,

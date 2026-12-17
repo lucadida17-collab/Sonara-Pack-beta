@@ -16,6 +16,7 @@ const SENSITIVE_TOP_LEVEL = Object.freeze([
 const SECRET_ACCOUNT_KEYS = new Set([
   "password",
   "passwordhash",
+  "passwordhistory",
   "passwordsalt",
   "verificationtoken",
   "resettoken",
@@ -30,6 +31,7 @@ const SECRET_ACCOUNT_KEYS = new Set([
   "artistlegalidentity",
   "artistlegalproof",
   "authsessions",
+  "revokedbansessions",
   "sessions",
   "sessiontoken"
 ]);

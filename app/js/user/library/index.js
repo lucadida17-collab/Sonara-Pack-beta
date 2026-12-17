@@ -160,7 +160,10 @@ function libraryAudioAttributes(track) {
   const fallback = libraryFullTicket(track);
   const edge = fallback && libraryEdgeUrl(track);
   const source = edge || getFilePath(track.audioName || track.audio);
-  return `src="${escapeLibraryHtml(source)}" data-sonara-full-fallback="${escapeLibraryHtml(fallback)}"`;
+  const start = Number(track.listeningStart);
+  const end = Number(track.listeningEnd);
+  const bounds = fallback && (start > 0 || end > 0) ? ` data-listening-start="${start > 0 && Number.isFinite(start) ? start : 0}" data-listening-end="${end > 0 && Number.isFinite(end) ? end : ""}"` : "";
+  return `src="${escapeLibraryHtml(source)}" data-sonara-full-fallback="${escapeLibraryHtml(fallback)}"${bounds}`;
 }
 
 // A full-file ticket expires after 20 minutes. Safari's <audio> element
@@ -286,6 +289,35 @@ async function recoverLibraryAudioFailure(audio, error) {
   }
 }
 
+function libraryListeningWindow(audio) {
+  const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : Infinity;
+  const start = Number(audio.dataset.listeningStart) || 0;
+  const end = Math.min(total, Number(audio.dataset.listeningEnd) || total);
+  return start >= 0 && start < end ? { start, end } : { start: 0, end: total };
+}
+function libraryElapsed(audio) {
+  return Math.max(0, audio.currentTime - libraryListeningWindow(audio).start);
+}
+function libraryDuration(audio) {
+  const { start, end } = libraryListeningWindow(audio);
+  return end - start;
+}
+for (const event of ["play", "loadedmetadata", "seeking", "timeupdate"]) {
+  document.addEventListener(event, ({ target: audio }) => {
+    if (!(audio instanceof HTMLAudioElement) || !audio.hasAttribute("data-listening-start")) return;
+    const { start, end } = libraryListeningWindow(audio);
+    if (audio.currentTime < start || (event === "play" && audio.currentTime >= end)) {
+      audio.currentTime = start;
+    } else if (event === "seeking" && audio.currentTime > end) {
+      audio.currentTime = end;
+    } else if (event === "timeupdate" && !audio.paused && audio.currentTime >= end && end < audio.duration) {
+      audio.pause();
+      audio.currentTime = end;
+      audio.dispatchEvent(new Event("ended"));
+    }
+  }, true);
+}
+
 function startLibraryAudio(audio) {
   if (!audio) return;
   if (!canPlayLibraryAudioInForeground()) {
@@ -351,6 +383,10 @@ function startLibraryAudio(audio) {
     if (!fresh && audio.dataset.sonaraFullFallback) audio.src = audio.dataset.sonaraFullFallback;
   }
   try {
+    if (audio.hasAttribute('data-listening-start')) {
+      const {start,end} = libraryListeningWindow(audio);
+      if (audio.currentTime < start || audio.currentTime >= end) audio.currentTime = start;
+    }
     const result = audio.play();
     libraryPlayPending.set(audio, intent);
     Promise.resolve(result).catch(error => {
@@ -2054,7 +2090,7 @@ function renderDownloadedPack(packId) {
         audio.ontimeupdate = () => {
             if (!audio.duration) return;
 
-            const progress = (audio.currentTime / audio.duration) * 100;
+            const progress = (libraryElapsed(audio) / libraryDuration(audio)) * 100;
             miniPlayerProgressFill.style.width = `${progress}%`;
         };
     }
@@ -2248,10 +2284,10 @@ trackRowsMobile.forEach(row => {
         if (!currentGrandAudio || !currentGrandAudio.duration) return;
 
         const progress =
-            (currentGrandAudio.currentTime / currentGrandAudio.duration) * 100;
+            (libraryElapsed(currentGrandAudio) / libraryDuration(currentGrandAudio)) * 100;
 
-        grandPlayerCurrentTime.textContent = formatDuration(currentGrandAudio.currentTime);
-        grandPlayerTotalTime.textContent = formatDuration(currentGrandAudio.duration);
+        grandPlayerCurrentTime.textContent = formatDuration(libraryElapsed(currentGrandAudio));
+        grandPlayerTotalTime.textContent = formatDuration(libraryDuration(currentGrandAudio));
 
         grandPlayerProgressFill.style.width = `${progress}%`;
         grandPlayerProgressThumb.style.left = `${progress}%`;
@@ -2283,7 +2319,7 @@ trackRowsMobile.forEach(row => {
 
         let percent = (clientX - rect.left) / rect.width;
         percent = Math.max(0, Math.min(1, percent));
-        currentGrandAudio.currentTime = percent * currentGrandAudio.duration;
+        currentGrandAudio.currentTime = libraryListeningWindow(currentGrandAudio).start + percent * libraryDuration(currentGrandAudio);
         updateGrandPlayerProgress();
     }
     grandPlayerProgressBar.addEventListener("click", (e) => {
@@ -2444,6 +2480,7 @@ grandControlNext.addEventListener("click", (e) => {
     }
 
     document.querySelectorAll(".js-share-library-pack").forEach((sharePackButton) => {
+        window.SonaraShareIcon?.apply(sharePackButton);
         sharePackButton.addEventListener("click", async (event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -2778,7 +2815,7 @@ async function renderTrack() {
         audio.ontimeupdate = () => {
             if (!audio.duration) return;
 
-            const progress = (audio.currentTime / audio.duration) * 100;
+            const progress = (libraryElapsed(audio) / libraryDuration(audio)) * 100;
             miniPlayerProgressFill.style.width = `${progress}%`;
         };
     }
@@ -2971,10 +3008,10 @@ trackRowsMobile.forEach(row => {
         if (!currentGrandAudio || !currentGrandAudio.duration) return;
 
         const progress =
-            (currentGrandAudio.currentTime / currentGrandAudio.duration) * 100;
+            (libraryElapsed(currentGrandAudio) / libraryDuration(currentGrandAudio)) * 100;
 
-        grandPlayerCurrentTime.textContent = formatDuration(currentGrandAudio.currentTime);
-        grandPlayerTotalTime.textContent = formatDuration(currentGrandAudio.duration);
+        grandPlayerCurrentTime.textContent = formatDuration(libraryElapsed(currentGrandAudio));
+        grandPlayerTotalTime.textContent = formatDuration(libraryDuration(currentGrandAudio));
 
         grandPlayerProgressFill.style.width = `${progress}%`;
         grandPlayerProgressThumb.style.left = `${progress}%`;
@@ -3006,7 +3043,7 @@ trackRowsMobile.forEach(row => {
 
         let percent = (clientX - rect.left) / rect.width;
         percent = Math.max(0, Math.min(1, percent));
-        currentGrandAudio.currentTime = percent * currentGrandAudio.duration;
+        currentGrandAudio.currentTime = libraryListeningWindow(currentGrandAudio).start + percent * libraryDuration(currentGrandAudio);
         updateGrandPlayerProgress();
     }
     grandPlayerProgressBar.addEventListener("click", (e) => {

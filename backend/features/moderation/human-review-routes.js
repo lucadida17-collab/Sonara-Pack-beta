@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { buildTechnicalSignals, appendModerationEvent, MODERATION_STATES } = require('./human-creation');
 
 function registerHumanCreationReviewRoutes(options = {}) {
-  const { app, packsCollection = null, packsPath = '', environment = 'local', getRemoteObject = null, localEvidenceDir = '' } = options;
+  const { app, packsCollection = null, packsPath = '', environment = 'local', getRemoteObject = null, localEvidenceDir = '', licenseReviewForPack = null } = options;
   if (!app) throw new Error('Human moderation: app manquante.');
   const isMongo = Boolean(packsCollection);
   const dataPath = packsPath ? path.resolve(packsPath) : '';
@@ -42,6 +42,8 @@ function registerHumanCreationReviewRoutes(options = {}) {
     next();
   }
 
+  const licenseReview = pack => typeof licenseReviewForPack === "function" ? licenseReviewForPack(pack) : null;
+
   function moderationView(pack, allPacks) {
     const evidence = (Array.isArray(pack.creationEvidence) ? pack.creationEvidence : []).map(item => ({
       id: item.id,
@@ -56,6 +58,7 @@ function registerHumanCreationReviewRoutes(options = {}) {
     const artistPacks = allPacks.filter(item => String(item?.artistId || '') === String(pack?.artistId || ''));
     return {
       ...clean(pack),
+      ...(licenseReview(pack) ? {licenseReview:licenseReview(pack)} : {}),
       creationEvidence: evidence,
       technicalModerationSignals: buildTechnicalSignals(pack),
       artistHistory: {
@@ -77,7 +80,7 @@ function registerHumanCreationReviewRoutes(options = {}) {
       const items = packs
         .filter(pack => {
           const state = String(pack?.humanModeration?.state || 'pending');
-          return String(pack?.status || '') === 'pending' || ['information_requested', 'on_hold', 'suspect'].includes(state);
+          return String(pack?.status || '') === 'pending' || Boolean(licenseReview(pack)) || ['information_requested', 'on_hold', 'suspect'].includes(state);
         })
         .sort((a, b) => String(a.submittedAt || a.createdAt || '').localeCompare(String(b.submittedAt || b.createdAt || '')))
         .map(pack => moderationView(pack, packs));
@@ -119,6 +122,7 @@ function registerHumanCreationReviewRoutes(options = {}) {
       const pack = await getPack(req.params.packId);
       if (!pack) return res.status(404).json({ success: false, message: 'Pack introuvable.' });
       const note = String(req.body?.note || '').trim().slice(0, 1800);
+      if (licenseReview(pack) && ['approved','rejected'].includes(state)) return res.status(409).json({success:false,code:'LICENSE_REVIEW_REQUIRED',message:'Cette licence doit être vérifiée par la modération avant validation.'});
       const rightsReviewRequired = (pack.tracks || []).some(track =>
         track?.rightsInfo?.status === 'third_party' ||
         (track?.rightsInfo?.management && track.rightsInfo.management !== 'none')) ||

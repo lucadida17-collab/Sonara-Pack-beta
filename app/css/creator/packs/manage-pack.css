@@ -1137,6 +1137,11 @@ body.manage-pack-page [hidden] { display: none !important; }
 .manage-pack-edit-form label{display:flex;flex-direction:column;gap:9px;color:#dedede;font-weight:600;}
 .manage-pack-edit-form input{padding:12px;border:1px solid #404040;border-radius:10px;background:#090909;color:#fff;width:100%;}
 .manage-pack-edit-form input[type=file]{cursor:pointer;}
+.sonara-listening-editor {padding:.65rem .8rem;border:1px solid rgba(151,194,255,.25);border-radius:12px;min-width:0;}
+.sonara-listening-editor summary {cursor:pointer;font-weight:650;}
+.sonara-listening-editor summary small {display:inline-block;margin-left:.4rem;font-weight:400;}
+.sonara-listening-editor label {margin:.75rem 0;}
+.sonara-listening-editor > small {display:block;line-height:1.45;}
 .manage-edit-track{border:1px solid #363636;border-radius:12px;padding:16px;display:grid;gap:14px;min-width:0;}
 .manage-edit-track legend{padding:0 8px;color:#aaa;}
 .manage-edit-submit{cursor:pointer;border:none;border-radius:10px;background:#fff;color:#000;padding:13px 17px;font-weight:750;justify-self:start;}
@@ -1149,3 +1154,9 @@ body.manage-pack-page [hidden] { display: none !important; }
   font-size: .9rem; color: #efefef;
 }
 .manage-pack-edit-form .manage-audio-rights-confirmation input { flex: 0 0 auto; }
+
+/* Inline validation for LOCAL V1 only (element absent in other modes). */
+.local-license-errors { padding: 12px 15px; border: 1px solid #d97474; border-radius: 12px; background: rgba(130,38,38,.22); color: #ffd1d1; font-size: .9rem; line-height: 1.5; scroll-margin-top: 100px; }
+.local-license-errors[hidden] { display: none !important; }
+.local-license-errors p { margin: 0; }
+.local-license-errors p + p { margin-top: 6px; }

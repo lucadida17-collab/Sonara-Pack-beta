@@ -24,6 +24,7 @@ function installApiHardening(app) {
    res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
    res.setHeader("Permissions-Policy","camera=(), microphone=(), geolocation=()");
   }
+  if(req.method==="POST" && p==="/api/login/ban-appeal") return codeLimit(req,res,next);
   if(req.method==="POST" && /^\/api\/(?:login|accounts\/login|account-security\/verify-code)(?:\/|$)/.test(p)) return authLimit(req,res,next);
   if(req.method==="POST" && /(?:send-code|live-check|account-security\/check)$/.test(p)) return codeLimit(req,res,next);
   next();

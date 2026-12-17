@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Vérifier une licence | Sonara Pack</title>
+  <link rel="stylesheet" href="/app/css/catalog/license-verify.css?v=title-layout-2">
+  <script defer src="/app/js/catalog/license-verify.js?v=channel-link-3d"></script>
+</head>
+<body>
+  <main>
+    <a class="brand" href="/home.html">Sonara Pack</a>
+    <p class="eyebrow">SONARA VERIFY</p>
+    <h1>Vérifier une licence</h1>
+    <p>Collez le code Sonara Verify indiqué sur le certificat ou dans la mention légale. Aucun compte n’est nécessaire.</p>
+    <form id="verify-form" novalidate>
+      <label for="code">Code de vérification</label>
+      <div class="controls">
+        <input id="code" type="text" maxlength="64" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SV1-XXXXX-XXXXX-XXXXX-XXXXX">
+        <button type="submit">Vérifier</button>
+      </div>
+    </form>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <section id="result" aria-labelledby="result-title" tabindex="-1" hidden>
+      <h2 id="result-title"></h2>
+      <dl id="result-titles" class="result-titles"></dl>
+      <dl id="details" class="result-details" hidden></dl>
+      <section id="verified-channels" hidden aria-labelledby="verified-channels-title">
+        <h3 id="verified-channels-title">Chaînes vérifiées et partagées</h3>
+        <ul id="verified-channel-list"></ul>
+      </section>
+      <p id="result-note"></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+:root{color-scheme:dark;font:100%/1.6 system-ui,sans-serif;background:#070e20;color:#eff7ff}
+body{margin:0;background:radial-gradient(ellipse at top,#163365,#070e20 65%);min-height:100vh}
+main{width:min(44rem,calc(100% - 2rem));margin:auto;padding:2rem 0 4rem}
+nav{display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;margin-bottom:2.5rem} a{color:#b4d9ff}
+a:focus-visible{outline:2px solid #a6d9ff;outline-offset:3px}
+h1{font-size:clamp(2rem,7vw,3rem);line-height:1.13;margin:.3rem 0 .85rem}
+.eyebrow{letter-spacing:.13em;color:#a6d5ff;font-size:.78rem}
+#appeals-list{display:grid;gap:1rem;padding:0;list-style:none}
+#appeals-list li{padding:1.15rem;border:1px solid #395681;border-radius:1rem;background:#111f39}
+#appeals-list h2{margin:0;font-size:1.15rem;color:#c5e1ff}
+#appeals-list p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.45rem 0}
+#appeals-list time{color:#bfcee2;font-size:.88rem}

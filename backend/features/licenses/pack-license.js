@@ -3,6 +3,10 @@
 const LICENSE_SCHEMA_VERSION = 1;
 const LICENSE_TEMPLATE = "sonara-standard";
 const MAX_HISTORY_ENTRIES = 50;
+const LICENSE_PLATFORM_LABELS = Object.freeze({youtube:"YouTube",tiktok:"TikTok",instagram:"Instagram",twitch:"Twitch"});
+const LICENSE_PLATFORM_KEYS = Object.freeze(Object.keys(LICENSE_PLATFORM_LABELS));
+const validLicensePlatforms = value => Array.isArray(value) && value.length <= LICENSE_PLATFORM_KEYS.length &&
+  new Set(value).size === value.length && value.every(key => typeof key === "string" && Object.hasOwn(LICENSE_PLATFORM_LABELS, key));
 
 const PERMISSION_KEYS = [
   "personalProjects",
@@ -148,6 +152,9 @@ function normalizePackLicense(value, options = {}) {
     customPermissions: cleanStringList(source.customPermissions),
     customRestrictions: cleanStringList(source.customRestrictions),
     customTerms: cleanText(source.customTerms, 1600),
+    ...(validLicensePlatforms(source.allowedPlatforms) ? {
+      allowedPlatforms: LICENSE_PLATFORM_KEYS.filter(key => source.allowedPlatforms.includes(key))
+    } : {}),
     updatedAt: source.updatedAt ? cleanText(source.updatedAt, 40) : null,
     updatedByAccountId: source.updatedByAccountId
       ? cleanText(source.updatedByAccountId, 120)
@@ -234,12 +241,15 @@ function licenseModerationSummary(pack) {
     customPermissions: license.customPermissions,
     customRestrictions: license.customRestrictions,
     customTerms: license.customTerms,
+    ...(license.allowedPlatforms ? {allowedPlatforms: license.allowedPlatforms} : {}),
     updatedAt: license.updatedAt
   };
 }
 
 module.exports = {
   LICENSE_SCHEMA_VERSION,
+  LICENSE_PLATFORM_LABELS,
+  validLicensePlatforms,
   PERMISSION_KEYS,
   RESTRICTION_KEYS,
   defaultPackLicense,
