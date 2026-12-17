@@ -402,9 +402,10 @@ function createLoginLiveVerifier({
 
   const schedule = () => {
     clearTimeout(timer);
+    const currentRequest = ++requestId;
     const mail = mailInput.value.trim();
     const password = passwordInput.value;
-    const phone = normalizeLoginPhone(phoneInput.value);
+    const phone = phoneInput.value.trim();
 
     state.mail = false;
     state.password = false;
@@ -429,7 +430,6 @@ function createLoginLiveVerifier({
 
     state.pending = true;
     publish();
-    const currentRequest = ++requestId;
 
     timer = setTimeout(async () => {
       try {
@@ -468,6 +468,8 @@ function createLoginLiveVerifier({
             state.phone ? "Numéro de téléphone correct." : "Numéro de téléphone incorrect.",
             state.phone ? "success" : "error"
           );
+        } else if (state.password && !state.phone) {
+          setMessage(phoneInput, "Le téléphone est requis pour ce compte.", "error");
         }
 
         if (password.length >= PASSWORD_MIN_LENGTH) {
@@ -1885,7 +1887,7 @@ function renderPasswordReset(initialMail = "") {
 
 function renderLogin() {
   chaosPage.innerHTML = `
-  <button type="button" class="login-recovery-trigger" data-password-reset ${typeof IS_LOCAL !== "undefined" && IS_LOCAL ? "" : "hidden disabled"}>
+  <button type="button" class="login-recovery-trigger" data-password-reset>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="4.25"/><path d="m11 11 8 8m-3-3 2-2m-5-1 2-2" stroke-linecap="round"/></svg>
     <span>Mot de passe oublié ?</span>
   </button>
@@ -1907,7 +1909,7 @@ Connectez-vous à votre compte Sonara Pack.
 <section class="form-login">
    <input type="email" placeholder="Email" class="formulaire mail-input" autocomplete="email" required>
         <input type="password" placeholder="Mot de passe" class="formulaire password-input" minlength="8" maxlength="128" autocomplete="current-password" required>
-        <input type="tel" placeholder="Téléphone" class="formulaire phone-input" autocomplete="tel" required>
+        <input type="tel" placeholder="Téléphone (facultatif pour les utilisateurs)" class="formulaire phone-input" autocomplete="tel">
 </section>
              <button type="submit" class="login" disabled>Envoyer le code de vérification</button>
             </form>
@@ -1927,9 +1929,7 @@ Connectez-vous à votre compte Sonara Pack.
   const mailInput = loginForm.querySelector(".mail-input");
   const passwordInput = loginForm.querySelector(".password-input");
   const phoneInput = loginForm.querySelector(".phone-input");
-  if (typeof IS_LOCAL !== "undefined" && IS_LOCAL) {
-    chaosPage.querySelector("[data-password-reset]").addEventListener("click", () => renderPasswordReset(mailInput.value));
-  }
+  chaosPage.querySelector("[data-password-reset]").addEventListener("click", () => renderPasswordReset(mailInput.value));
 
   const codeField = document.createElement("div");
   codeField.className = "registration-validation-field login-code-field";
@@ -1960,7 +1960,6 @@ Connectez-vous à votre compte Sonara Pack.
       mailInput.checkValidity() &&
       passwordInput.value.length >= PASSWORD_MIN_LENGTH &&
       passwordInput.value.length <= PASSWORD_MAX_LENGTH &&
-      normalizeLoginPhone(phoneInput.value) &&
       liveChecks.mail &&
       liveChecks.password &&
       liveChecks.phone &&
@@ -2009,17 +2008,17 @@ Connectez-vous à votre compte Sonara Pack.
 
     const mail = mailInput.value.trim();
     const password = passwordInput.value;
-    const phone = normalizeLoginPhone(phoneInput.value);
+    const phone = phoneInput.value.trim();
 
-    if (!mail || !mailInput.checkValidity() || password.length < PASSWORD_MIN_LENGTH || !phone) {
+    if (!mail || !mailInput.checkValidity() || password.length < PASSWORD_MIN_LENGTH || !liveChecks.phone) {
       if (!mail || !mailInput.checkValidity()) {
         setFieldMessage(mailInput, "Adresse e-mail valide obligatoire.", "error");
       }
       if (password.length < PASSWORD_MIN_LENGTH) {
         setFieldMessage(passwordInput, `${PASSWORD_MIN_LENGTH} caractères minimum`, "error");
       }
-      if (!phone) {
-        setFieldMessage(phoneInput, "Numéro de téléphone obligatoire.", "error");
+      if (!liveChecks.phone) {
+        setFieldMessage(phoneInput, "Vérifiez le téléphone : il est obligatoire pour les comptes artistes.", "error");
       }
       updateLoginButtonState();
       return;
@@ -2214,6 +2213,11 @@ async function startInscriptionPage() {
     String(
       params.get("mode") || ""
     ).toLowerCase();
+
+  if (mode === "password-reset") {
+    renderPasswordReset();
+    return;
+  }
 
   if (mode === "ban") {
     try {

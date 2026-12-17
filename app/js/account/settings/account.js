@@ -769,7 +769,7 @@ function renderAccount() {
           >
             <span class="settings-row-left">
               <i data-lucide="mail"></i>
-              <span>Adresse e-mail</span>
+              <span>${getStoredProfile()?.mail || getStoredProfile()?.email ? "Adresse e-mail" : "Ajouter une adresse e-mail"}</span>
             </span>
 
             <i
@@ -778,6 +778,11 @@ function renderAccount() {
             ></i>
           </button>
 
+          <button type="button" class="settings-row" data-account="phone">
+            <span class="settings-row-left"><i data-lucide="phone"></i>
+              <span>${getStoredProfile()?.phone ? "Numéro de téléphone" : "Ajouter un numéro de téléphone"}</span>
+            </span><i data-lucide="chevron-right" class="settings-chevron"></i>
+          </button>
           <button
             type="button"
             class="settings-row"
@@ -858,6 +863,11 @@ function renderAccountPage(accountKey) {
   switch (accountKey) {
     case "informations":
       renderAccountInformations();
+      break;
+
+    case "phone":
+      renderAccountInformations();
+      document.querySelector("#account-phone")?.focus();
       break;
 
     case "email":
@@ -1899,9 +1909,10 @@ function createExistingAccountLiveVerifier({
 
   const schedule = () => {
     clearTimeout(timer);
+    const currentRequest = ++requestId;
     const mail = mailInput.value.trim();
     const password = passwordInput.value;
-    const phone = normalizeLoginPhone(phoneInput.value);
+    const phone = phoneInput.value.trim();
 
     state.mail = false;
     state.password = false;
@@ -1926,7 +1937,6 @@ function createExistingAccountLiveVerifier({
 
     state.pending = true;
     publish();
-    const currentRequest = ++requestId;
 
     timer = setTimeout(async () => {
       try {
@@ -1956,6 +1966,8 @@ function createExistingAccountLiveVerifier({
             state.phone ? "Numéro de téléphone correct." : "Numéro de téléphone incorrect.",
             state.phone ? "success" : "error"
           );
+        } else if (state.password && !state.phone) {
+          setAccountFieldMessage(phoneInput, "Le téléphone est requis pour ce compte.", "error");
         }
 
         if (password.length >= ACCOUNT_PASSWORD_MIN_LENGTH) {
@@ -2025,12 +2037,13 @@ function renderConnectExistingAccount() {
             </div>
           </div>
           <div class="account-validation-field">
-            <input type="tel" class="account-input connect-account-phone" placeholder="Téléphone" autocomplete="tel" required>
+            <input type="tel" class="account-input connect-account-phone" placeholder="Téléphone (facultatif pour les utilisateurs)" autocomplete="tel">
           </div>
           <div class="account-validation-field connect-code-field" hidden>
             <input type="text" class="account-input connect-account-code" placeholder="Code à 6 chiffres" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
           </div>
           <button type="submit" class="account-save-button connect-existing-account-submit" disabled>Envoyer le code de vérification</button>
+          <a class="account-password-recovery" href="/app/pages/auth/inscription.html?mode=password-reset">Mot de passe oublié ?</a>
         </form>
       </div>
     </section>
@@ -2079,7 +2092,6 @@ function renderConnectExistingAccount() {
       mailInput.checkValidity() &&
       passwordInput.value.length >= ACCOUNT_PASSWORD_MIN_LENGTH &&
       passwordInput.value.length <= ACCOUNT_PASSWORD_MAX_LENGTH &&
-      normalizeLoginPhone(phoneInput.value) &&
       liveChecks.mail &&
       liveChecks.password &&
       liveChecks.phone &&
@@ -2144,14 +2156,14 @@ function renderConnectExistingAccount() {
 
     const mail = mailInput.value.trim();
     const password = passwordInput.value;
-    const phone = normalizeLoginPhone(phoneInput.value);
+    const phone = phoneInput.value.trim();
 
     if (
       !mail ||
       !mailInput.checkValidity() ||
       password.length < ACCOUNT_PASSWORD_MIN_LENGTH ||
       password.length > ACCOUNT_PASSWORD_MAX_LENGTH ||
-      !phone
+      !liveChecks.phone
     ) {
       if (!mail || !mailInput.checkValidity()) {
         setAccountFieldMessage(mailInput, "Adresse e-mail valide obligatoire.", "error");
@@ -2166,8 +2178,8 @@ function renderConnectExistingAccount() {
           "error"
         );
       }
-      if (!phone) {
-        setAccountFieldMessage(phoneInput, "Numéro de téléphone obligatoire.", "error");
+      if (!liveChecks.phone) {
+        setAccountFieldMessage(phoneInput, "Vérifiez le téléphone : il est obligatoire pour les comptes artistes.", "error");
       }
       updateButtonState();
       return;

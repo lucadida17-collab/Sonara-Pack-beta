@@ -25,7 +25,7 @@ function changeLocalPassword(account, password) {
   account.password = hashPassword(password);
 }
 
-function registerLocalPasswordReset(app, { readUsers, writeUsers, sendCode, now = Date.now }) {
+function registerLocalPasswordReset(app, { readUsers, writeUsers, findUsers = readUsers, saveAccount = (_previous, _account, users) => writeUsers(users), sendCode, now = Date.now }) {
   const secret = crypto.randomBytes(32);
   const pending = new Map();
   const cooldowns = new Map();
@@ -56,25 +56,29 @@ function registerLocalPasswordReset(app, { readUsers, writeUsers, sendCode, now 
     for (const [key, item] of pending) if (item.expiresAt <= time) pending.delete(key);
     if (!cooldowns.has(mail) && cooldowns.size < MAX_ENTRIES) {
       cooldowns.set(mail, time + COOLDOWN);
-      const account = lookup(readUsers(), mail);
-      if (account && identity(account) && (pending.has(mail) || pending.size < MAX_ENTRIES)) {
-        const code = String(crypto.randomInt(100000, 1000000));
-        const challenge = {
-          accountId: identity(account), passwordVersion: account.password,
-          digest: digest(mail, code), expiresAt: time + TTL, attempts: 0,
-        };
-        pending.set(mail, challenge);
-        // Keep the response identical whether or not an account is eligible.
-        Promise.resolve().then(() => sendCode(mail, code)).catch(() => {
-          if (pending.get(mail) === challenge) pending.delete(mail);
-          console.warn("Échec d'envoi d'un e-mail de réinitialisation local.");
-        });
-      }
+      Promise.resolve().then(() => findUsers(mail)).then(users => {
+        const account = lookup(users, mail);
+        if (account && identity(account) && (pending.has(mail) || pending.size < MAX_ENTRIES)) {
+          const code = String(crypto.randomInt(100000, 1000000));
+          const challenge = {
+            accountId: identity(account), passwordVersion: account.password,
+            digest: digest(mail, code), expiresAt: time + TTL, attempts: 0,
+          };
+          pending.set(mail, challenge);
+          // Keep the response identical whether or not an account is eligible.
+          Promise.resolve().then(() => sendCode(mail, code)).catch(() => {
+            if (pending.get(mail) === challenge) pending.delete(mail);
+            console.warn("Échec d'envoi d'un e-mail de réinitialisation.");
+          });
+        }
+      }).catch(() => {
+        console.warn("Réinitialisation : lecture du compte indisponible.");
+      });
     }
     return res.json({ success: true, message: START_MESSAGE });
   });
 
-  function checkCandidate(req, res, preview) {
+  async function checkCandidate(req, res, preview) {
     const mail = mailFrom(req.body?.mail);
     const { code, password } = req.body || {};
     if (!mail || typeof code !== "string" || !/^\d{6}$/.test(code)) return failCode(res);
@@ -96,7 +100,8 @@ function registerLocalPasswordReset(app, { readUsers, writeUsers, sendCode, now 
       if (challenge.attempts >= MAX_ATTEMPTS) pending.delete(mail);
       return failCode(res);
     }
-    const users = readUsers();
+    const users = await findUsers(mail);
+    if (pending.get(mail) !== challenge || challenge.expiresAt <= now()) return failCode(res);
     const account = lookup(users, mail);
     if (!account || identity(account) !== challenge.accountId || account.password !== challenge.passwordVersion) {
       pending.delete(mail);
@@ -116,7 +121,7 @@ function registerLocalPasswordReset(app, { readUsers, writeUsers, sendCode, now 
     changeLocalPassword(account, password);
     account.authSessions = [];
     account.updatedAt = new Date(now()).toISOString();
-    writeUsers(users);
+    if ((await saveAccount(challenge.passwordVersion, account, users)) === false) return failCode(res);
     return res.json({ success: true, message: "Mot de passe réinitialisé. Vous pouvez vous reconnecter." });
   }
   app.post("/api/auth/password-reset/check", noStore, previewLimit, (req, res) => checkCandidate(req, res, true));

@@ -1572,6 +1572,12 @@ const verifiedTokens = new Map();
 const VERIFICATION_CODE_TTL_MS = 10 * 60 * 1000;
 const VERIFIED_TOKEN_TTL_MS = 15 * 60 * 1000;
 
+function acceptsLoginPhone(account, phone) {
+  const submitted = normalizeLoginPhone(phone);
+  if (!String(phone ?? "").trim()) return String(account?.role || "").toLowerCase() === "user";
+  return Boolean(submitted && submitted === normalizeLoginPhone(account?.phone));
+}
+
 function normalizeLoginPhone(value) {
   const digits = String(value || "").replace(/\D/g, "");
   if (digits.startsWith("0033") && digits.length === 13)
@@ -2491,7 +2497,6 @@ app.post("/api/login/live-check", (req, res) => {
   try {
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
     const users = JSON.parse(fs.readFileSync(usersPath, "utf8"));
 
     let matchedAccount = null;
@@ -2504,21 +2509,15 @@ app.post("/api/login/live-check", (req, res) => {
 
     if (isPermanentlyBanned(matchedAccount) && typeof password === "string" && password.length >= 8 && verifyPassword(password, matchedAccount.password)) return refuseBannedLogin(res, matchedAccount, { includeReason: true });
 
+    const passwordMatches = Boolean(matchedAccount && typeof password === "string" &&
+      password.length >= 8 && verifyPassword(password, matchedAccount.password));
     return res.json({
       success: true,
       checks: {
         mail: Boolean(matchedAccount),
-        phone: Boolean(
-          matchedAccount &&
-          normalizedPhone &&
-          normalizeLoginPhone(matchedAccount.phone) === normalizedPhone,
-        ),
-        password: Boolean(
-          matchedAccount &&
-          typeof password === "string" &&
-          password.length >= 8 &&
-          verifyPassword(password, matchedAccount.password),
-        ),
+        phone: Boolean(matchedAccount && acceptsLoginPhone(matchedAccount, phone) &&
+          (String(phone ?? "").trim() || passwordMatches)),
+        password: passwordMatches,
       },
     });
   } catch (error) {
@@ -2553,13 +2552,12 @@ app.post("/api/login/send-code", async (req, res) => {
 
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
-    if (!normalizedMail || !password || !normalizedPhone) {
+    if (!normalizedMail || !password) {
       return res.status(400).json({
         success: false,
         error:
-          "L'adresse e-mail, le mot de passe et le téléphone sont obligatoires.",
+          "L'adresse e-mail et le mot de passe sont obligatoires.",
       });
     }
 
@@ -2568,7 +2566,7 @@ app.post("/api/login/send-code", async (req, res) => {
         (account) =>
           normalizeMail(account.mail) === normalizedMail &&
           verifyPassword(password, account.password) &&
-          normalizeLoginPhone(account.phone) === normalizedPhone,
+          acceptsLoginPhone(account, phone),
     );
 
     if (!loginAccount) {
@@ -2610,12 +2608,10 @@ app.post("/api/login", (req, res) => {
   try {
     const { mail, password, phone, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
     if (
       !normalizedMail ||
       !password ||
-      !normalizedPhone ||
       !verificationToken
     ) {
       return res.status(400).json({
@@ -2647,7 +2643,7 @@ app.post("/api/login", (req, res) => {
         (currentAccount) =>
           normalizeMail(currentAccount.mail) === normalizedMail &&
           verifyPassword(password, currentAccount.password) &&
-          String(currentAccount.phone || "").trim() === normalizedPhone,
+          acceptsLoginPhone(currentAccount, phone),
       );
 
       if (foundAccount) {
@@ -2784,11 +2780,11 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
-    if (!normalizedMail || !password || !String(phone || "").trim()) {
+    if (!normalizedMail || !password) {
       return res.status(400).json({
         success: false,
         error:
-          "L'adresse e-mail, le mot de passe et le téléphone sont obligatoires.",
+          "L'adresse e-mail et le mot de passe sont obligatoires.",
       });
     }
 
@@ -2800,7 +2796,7 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
         (item) =>
           normalizeMail(item.mail) === normalizedMail &&
           verifyPassword(password, item.password) &&
-          normalizeLoginPhone(item.phone) === normalizeLoginPhone(phone),
+          acceptsLoginPhone(item, phone),
       );
 
       if (targetAccount) break;
@@ -2848,7 +2844,7 @@ app.post("/api/accounts/login", (req, res) => {
     const { mail, password, phone, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
 
-    if (!normalizedMail || !password || !String(phone || "").trim()) {
+    if (!normalizedMail || !password) {
       return res.status(400).json({
         success: false,
         error: "Informations de connexion incomplètes.",
@@ -2877,7 +2873,7 @@ app.post("/api/accounts/login", (req, res) => {
         (item) =>
           normalizeMail(item.mail) === normalizedMail &&
           verifyPassword(password, item.password) &&
-          normalizeLoginPhone(item.phone) === normalizeLoginPhone(phone),
+          acceptsLoginPhone(item, phone),
       );
 
       if (foundAccount) {

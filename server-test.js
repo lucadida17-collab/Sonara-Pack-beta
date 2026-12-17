@@ -1601,6 +1601,12 @@ app.use("/downloads", (_req, res) => {
    HELPERS USERS / ACCOUNTS
 ========================= */
 
+function acceptsLoginPhone(account, phone) {
+  const submitted = normalizeLoginPhone(phone);
+  if (!String(phone ?? "").trim()) return String(account?.role || "").toLowerCase() === "user";
+  return Boolean(submitted && submitted === normalizeLoginPhone(account?.phone));
+}
+
 function normalizeLoginPhone(value) {
   const digits = String(value || "").replace(/\D/g, "");
   if (digits.startsWith("0033") && digits.length === 13)
@@ -2655,11 +2661,33 @@ app.patch("/api/profile/:id/announcements", async (req, res) => {
    VÉRIFICATION CONNEXION EN DIRECT
 ========================= */
 
+const { registerLocalPasswordReset } = require("./backend/features/auth/local-password-reset");
+registerLocalPasswordReset(app, {
+  findUsers: (mail) => usersCollection.find({ "accounts.mail": mail }).limit(2).toArray(),
+  saveAccount: async (oldPassword, account, roots) => {
+    const accountId = account.accountId || account.id;
+    const root = roots.find(item => item.accounts?.includes(account));
+    if (!root || !accountId) return false;
+    const result = await usersCollection.updateOne({ _id: root._id, accounts: { $elemMatch: {
+      mail: account.mail, password: oldPassword, status: account.status,
+      $or: [{ accountId }, { id: accountId }],
+    } } }, { $set: {
+      "accounts.$.password": account.password,
+      "accounts.$.passwordHistory": account.passwordHistory,
+      "accounts.$.authSessions": [],
+      "accounts.$.updatedAt": account.updatedAt,
+    } });
+    return result.modifiedCount === 1;
+  },
+  sendCode: (to, code) => sendAuthVerificationEmail({
+    to, code, subject: "Code de réinitialisation Sonara Pack", title: "Réinitialiser votre mot de passe",
+  }),
+});
+
 app.post("/api/login/live-check", async (req, res) => {
   try {
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
     const rootUser = normalizedMail
       ? await usersCollection.findOne({ "accounts.mail": normalizedMail })
@@ -2669,21 +2697,15 @@ app.post("/api/login/live-check", async (req, res) => {
         (account) => normalizeMail(account.mail) === normalizedMail,
       ) || null;
 
+    const passwordMatches = Boolean(matchedAccount && typeof password === "string" &&
+      password.length >= 8 && verifyPassword(password, matchedAccount.password));
     return res.json({
       success: true,
       checks: {
         mail: Boolean(matchedAccount),
-        phone: Boolean(
-          matchedAccount &&
-          normalizedPhone &&
-          normalizeLoginPhone(matchedAccount.phone) === normalizedPhone,
-        ),
-        password: Boolean(
-          matchedAccount &&
-          typeof password === "string" &&
-          password.length >= 8 &&
-          matchedAccount.password === password,
-        ),
+        phone: Boolean(matchedAccount && acceptsLoginPhone(matchedAccount, phone) &&
+          (String(phone ?? "").trim() || passwordMatches)),
+        password: passwordMatches,
       },
     });
   } catch (error) {
@@ -2705,13 +2727,12 @@ app.post("/api/login/send-code", async (req, res) => {
 
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
-    if (!normalizedMail || !password || !normalizedPhone) {
+    if (!normalizedMail || !password) {
       return res.status(400).json({
         success: false,
         error:
-          "L'adresse e-mail, le mot de passe et le téléphone sont obligatoires.",
+          "L'adresse e-mail et le mot de passe sont obligatoires.",
       });
     }
 
@@ -2722,8 +2743,8 @@ app.post("/api/login/send-code", async (req, res) => {
     const accountExists = rootUser?.accounts?.some(
       (account) =>
         normalizeMail(account.mail) === normalizedMail &&
-        account.password === password &&
-        normalizeLoginPhone(account.phone) === normalizedPhone,
+        verifyPassword(password, account.password) &&
+        acceptsLoginPhone(account, phone),
     );
 
     if (!accountExists) {
@@ -2764,12 +2785,10 @@ app.post("/api/login", async (req, res) => {
   try {
     const { mail, password, phone, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
     if (
       !normalizedMail ||
       !password ||
-      !normalizedPhone ||
       !verificationToken
     ) {
       return res.status(400).json({
@@ -2791,15 +2810,7 @@ app.post("/api/login", async (req, res) => {
       });
     }
 
-    let rootUser = await usersCollection.findOne({
-      accounts: {
-        $elemMatch: {
-          mail: normalizedMail,
-          password,
-          phone: normalizedPhone,
-        },
-      },
-    });
+    let rootUser = await usersCollection.findOne({ "accounts.mail": normalizedMail });
 
     let account = null;
 
@@ -2807,8 +2818,8 @@ app.post("/api/login", async (req, res) => {
       account = rootUser.accounts.find(
         (currentAccount) =>
           normalizeMail(currentAccount.mail) === normalizedMail &&
-          currentAccount.password === password &&
-          String(currentAccount.phone || "").trim() === normalizedPhone,
+          verifyPassword(password, currentAccount.password) &&
+          acceptsLoginPhone(currentAccount, phone),
       );
     }
 
@@ -2938,13 +2949,12 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
 
     const { mail, password, phone } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
-    if (!normalizedMail || !password || !normalizedPhone) {
+    if (!normalizedMail || !password) {
       return res.status(400).json({
         success: false,
         error:
-          "L'adresse e-mail, le mot de passe et le téléphone sont obligatoires.",
+          "L'adresse e-mail et le mot de passe sont obligatoires.",
       });
     }
 
@@ -2955,8 +2965,8 @@ app.post("/api/accounts/login/send-code", async (req, res) => {
     const targetAccount = rootUser?.accounts?.find(
       (item) =>
         normalizeMail(item.mail) === normalizedMail &&
-        item.password === password &&
-        normalizeLoginPhone(item.phone) === normalizedPhone,
+        verifyPassword(password, item.password) &&
+        acceptsLoginPhone(item, phone),
     );
 
     if (!rootUser || !targetAccount) {
@@ -3000,12 +3010,10 @@ app.post("/api/accounts/login", async (req, res) => {
   try {
     const { mail, password, phone, verificationToken } = req.body || {};
     const normalizedMail = normalizeMail(mail);
-    const normalizedPhone = normalizeLoginPhone(phone);
 
     if (
       !normalizedMail ||
       !password ||
-      !normalizedPhone ||
       !verificationToken
     ) {
       return res.status(400).json({
@@ -3034,8 +3042,8 @@ app.post("/api/accounts/login", async (req, res) => {
     const account = rootUser?.accounts?.find(
       (item) =>
         normalizeMail(item.mail) === normalizedMail &&
-        item.password === password &&
-        normalizeLoginPhone(item.phone) === normalizedPhone,
+        verifyPassword(password, item.password) &&
+        acceptsLoginPhone(item, phone),
     );
 
     if (!rootUser || !account) {
