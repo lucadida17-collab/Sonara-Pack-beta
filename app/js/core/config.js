@@ -1,4 +1,4 @@
-const SONARA_VERSION = "Pre V1.01";
+const SONARA_VERSION = "Pre V1.10.31";
 
 window.SONARA_VERSION =
   SONARA_VERSION;
