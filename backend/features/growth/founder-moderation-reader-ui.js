@@ -11,22 +11,34 @@
     suspension: "Suspension", ban: "Bannissement",
     creator_access_removed: "Retrait de l’accès créateur", other: "Autre"
   };
-  document.getElementById("access").addEventListener("submit", async event => {
-    event.preventDefault();
-    let key = field.value.trim();
-    field.value = "";
-    const button = event.currentTarget.querySelector("button");
-    button.disabled = true;
+  const form = document.getElementById("access");
+  const api = "/api/founder-reader/v1/moderation";
+  async function load({ key = "", remember = false, initial = false } = {}) {
+    const buttons = Array.from(form.querySelectorAll("button"));
+    buttons.forEach(button => { button.disabled = true; });
     for (const section of sections) document.getElementById(section).replaceChildren();
     status.textContent = "Chargement…";
     try {
-      const pending = fetch("/api/founder-reader/v1/moderation", {
-        headers: { Authorization: "Bearer " + key }, cache: "no-store",
-        credentials: "omit", redirect: "error"
-      });
+      const headers = key ? { Authorization: "Bearer " + key } : {};
       key = "";
-      const response = await pending;
-      if (!response.ok) throw new Error(response.status === 401 ? "Clé de modération refusée." : "Dossiers indisponibles.");
+      if (remember) {
+        const session = await fetch(api + "/session", {
+          method: "POST", headers, cache: "no-store", credentials: "same-origin", redirect: "error"
+        });
+        if (!session.ok) throw new Error(session.status === 401
+          ? "Clé de modération refusée." : "Impossible d’autoriser ce navigateur.");
+        delete headers.Authorization;
+      }
+      const response = await fetch(api, {
+        headers, cache: "no-store", credentials: headers.Authorization ? "omit" : "same-origin", redirect: "error"
+      });
+      if (response.status === 401 && initial) {
+        status.textContent = "Autorisation requise.";
+        return;
+      }
+      if (!response.ok) throw new Error(response.status === 401
+        ? (remember ? "Le navigateur n’a pas conservé la session." : "Clé de modération refusée.")
+        : "Dossiers indisponibles.");
       const result = await response.json();
       for (const section of sections) {
         const list = document.getElementById(section);
@@ -46,6 +58,16 @@
         : "Dossiers chargés.";
     } catch (error) {
       status.textContent = error.message || "Connexion impossible.";
-    } finally { key = ""; button.disabled = false; }
+    } finally {
+      key = "";
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const key = field.value.trim();
+    field.value = "";
+    void load({ key, remember: event.submitter?.dataset.remember === "true" });
   });
+  void load({ initial: true });
 })();

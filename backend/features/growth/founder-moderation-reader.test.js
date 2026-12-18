@@ -9,7 +9,10 @@ function fixture(options = {}) {
   const handlers = new Map(), calls = [];
   const at = "2026-12-17T19:00:00.000Z";
   const result = registerFounderModerationReader({
-    app: { get: (name, handler) => handlers.set(name, handler) },
+    app: {
+      get: (name, handler) => handlers.set("GET " + name, handler),
+      post: (name, handler) => handlers.set("POST " + name, handler)
+    },
     token: secret, statsToken: stats, adminToken: admin,
     loadReports: async limit => {
       calls.push(limit);
@@ -23,7 +26,7 @@ function fixture(options = {}) {
     },
     ...options
   });
-  async function get(name, key) {
+  async function request(method, name, headersIn = {}) {
     const headers = {};
     const res = {
       code: 200, set: (k, v) => { headers[k] = v; },
@@ -33,10 +36,18 @@ function fixture(options = {}) {
       json(body) { this.body = body; },
       type() { return this; }, send(body) { this.body = body; }
     };
-    await handlers.get(name)({ get: () => key && "Bearer " + key }, res);
+    await handlers.get(method + " " + name)({ get: header => headersIn[header] }, res);
     return { code: res.code, headers, body: res.body };
   }
-  return { result, handlers, get, calls, at };
+  function get(name, key, cookie) {
+    return request("GET", name, { authorization: key && "Bearer " + key, cookie });
+  }
+  function session(key, origin = "https://sonara.test") {
+    return request("POST", api + "/session", {
+      host: "sonara.test", origin, authorization: key && "Bearer " + key
+    });
+  }
+  return { result, handlers, get, session, calls, at };
 }
 test("aucune route sans clé dédiée distincte", () => {
   for (const token of ["", "court", stats, admin.toUpperCase()]) {
@@ -75,4 +86,30 @@ test("la page ne contient ni clé ni dossier et son script a une politique dédi
   assert.ok(!response.body.includes(secret));
   assert.match(response.headers["Content-Security-Policy"], /script-src 'sha256-/);
   assert.equal(response.headers["X-Robots-Tag"], "noindex, nofollow");
+});
+
+test("la session ne peut être ouverte qu’avec la clé de modération et depuis le site", async () => {
+  const f = fixture();
+  for (const key of [null, admin, stats]) assert.equal((await f.session(key)).code, 401);
+  assert.equal((await f.session(secret, "https://autre.test")).code, 403);
+  assert.equal((await f.session(secret, "")).code, 403);
+  assert.deepEqual(f.calls, []);
+});
+test("la session ne garde pas la clé, expire et est révoquée par rotation", async () => {
+  let time = Date.UTC(2026, 11, 18);
+  const f = fixture({ now: () => time });
+  const result = await f.session(secret);
+  assert.equal(result.code, 204);
+  assert.equal(result.headers["Cache-Control"], "private, no-store");
+  const full = result.headers["Set-Cookie"];
+  assert.ok(full.endsWith("; Path=" + api + "; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict"));
+  assert.ok(!full.includes(secret) && !full.includes("Domain="));
+  const cookie = full.split(";")[0];
+  assert.equal((await f.get(api, null, cookie)).code, 200);
+  assert.equal((await f.get(api, null, cookie.slice(0, -1) + (cookie.endsWith("0") ? "1" : "0"))).code, 401);
+  assert.equal((await f.get(api, null, cookie + "; " + cookie)).code, 401);
+  const rotated = fixture({ token: "d".repeat(64), now: () => time });
+  assert.equal((await rotated.get(api, null, cookie)).code, 401);
+  time += 30 * 24 * 60 * 60 * 1000;
+  assert.equal((await f.get(api, null, cookie)).code, 401);
 });

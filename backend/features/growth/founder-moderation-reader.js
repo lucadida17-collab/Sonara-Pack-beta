@@ -1,10 +1,12 @@
 "use strict";
 
-const { createHash, timingSafeEqual } = require("node:crypto");
+const { createHash, createHmac, timingSafeEqual } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const path = require("node:path");
 const PAGE = "/founder-reader/moderation";
 const API = "/api/founder-reader/v1/moderation";
+const COOKIE = "__Secure-sonara-moderation-reader";
+const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const KEY = /^[a-f0-9]{64}$/i;
 const LIMIT = 100;
 const incidentTypes = ["UNAUTHORIZED_MUSIC_REPUBLICATION", "UNAUTHORIZED_REDISTRIBUTION", "FALSE_OWNERSHIP_CLAIM", "OTHER_RIGHTS_VIOLATION"];
@@ -23,11 +25,30 @@ function rows(input, idField, pattern, types, fallback, toDate) {
 
 function registerFounderModerationReader({
   app, loadReports, loadAppeals, token = process.env.FOUNDER_MODERATION_READER_TOKEN,
-  statsToken = process.env.FOUNDER_READER_TOKEN, adminToken = process.env.FOUNDER_ACCESS_KEY
+  statsToken = process.env.FOUNDER_READER_TOKEN, adminToken = process.env.FOUNDER_ACCESS_KEY,
+  now = Date.now
 }) {
   if (typeof token !== "string" || !KEY.test(token) ||
       [statsToken, adminToken].some(key => typeof key === "string" && key.trim().toLowerCase() === token.toLowerCase())) return false;
   const expected = Buffer.from(token, "hex");
+  const authorizedKey = req => {
+    const match = /^Bearer ([a-f0-9]{64})$/i.exec(req.get("authorization") || "");
+    return !!match && timingSafeEqual(expected, Buffer.from(match[1], "hex"));
+  };
+  const signature = expires => createHmac("sha256", expected)
+    .update("sonara-founder-moderation-reader:session:v1:" + expires).digest();
+  const seconds = () => Math.floor(now() / 1000);
+  const authorizedSession = req => {
+    const cookies = (req.get("cookie") || "").split(/;\s*/)
+      .filter(value => value.startsWith(COOKIE + "="));
+    if (cookies.length !== 1) return false;
+    const session = /^([0-9]{10})\.([a-f0-9]{64})$/.exec(cookies[0].slice(COOKIE.length + 1));
+    if (!session) return false;
+    const expires = Number(session[1]);
+    const current = seconds();
+    return expires > current && expires <= current + SESSION_SECONDS &&
+      timingSafeEqual(signature(session[1]), Buffer.from(session[2], "hex"));
+  };
   const script = readFileSync(path.join(__dirname, "founder-moderation-reader-ui.js"), "utf8");
   const hash = createHash("sha256").update(script).digest("base64");
   const html = readFileSync(path.join(__dirname, "founder-moderation-reader.html"), "utf8")
@@ -46,11 +67,20 @@ function registerFounderModerationReader({
       "'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     return res.type("html").send(html);
   });
+  app.post(API + "/session", (req, res) => {
+    secure(res);
+    const host = req.get("host");
+    if (!host || req.get("origin") !== "https://" + host) return res.sendStatus(403);
+    if (!authorizedKey(req)) return res.sendStatus(401);
+    const expires = String(seconds() + SESSION_SECONDS);
+    res.set("Set-Cookie", COOKIE + "=" + expires + "." + signature(expires).toString("hex") +
+      "; Path=" + API + "; Max-Age=" + SESSION_SECONDS + "; Secure; HttpOnly; SameSite=Strict");
+    return res.sendStatus(204);
+  });
   let pending;
   app.get(API, async (req, res) => {
     secure(res);
-    const match = /^Bearer ([a-f0-9]{64})$/i.exec(req.get("authorization") || "");
-    if (!match || !timingSafeEqual(expected, Buffer.from(match[1], "hex"))) return res.sendStatus(401);
+    if (!authorizedKey(req) && !authorizedSession(req)) return res.sendStatus(401);
     try {
       if (!pending) pending = Promise.all([Promise.resolve().then(() => loadReports(LIMIT + 1)),
         Promise.resolve().then(() => loadAppeals(LIMIT + 1))]).then(([reports, appeals]) => ({
