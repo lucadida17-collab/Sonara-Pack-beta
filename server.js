@@ -5342,7 +5342,7 @@ async function buildPublicCatalogueContext() {
           ).trim(),
           imageArtist: account.imageArtist || null,
           imageProfile: account.imageProfile || null,
-          avatar: account.imageArtist || account.imageProfile || null,
+          avatar: account.imageProfile || account.imageArtist || null,
           biography: String(account.biography || "").trim(),
           artistRewards: getPublicArtistRewards(account),
           missionVisibilityBoost: (() => {

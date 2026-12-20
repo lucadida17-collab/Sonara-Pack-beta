@@ -267,7 +267,7 @@ function renderArtistRewardTitle(profile = {}) {
 
 function renderArtistPhoto(profile) {
   const image = artistFilePath(
-    profile.imageArtist || profile.avatar || profile.imageProfile
+    profile.avatar || profile.imageProfile || profile.imageArtist
   );
 
   if (image) {

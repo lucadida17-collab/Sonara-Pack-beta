@@ -1818,7 +1818,7 @@ function renderDownloadedPack(packId) {
       <div class="pack-info">
         <h1 class="title">${packData.title}</h1>
         <div class="artist-info">
-          <img src="${getFilePath(packData.imageProfile)}" class="artist-image">
+          <img src="${escapeLibraryHtml(getFilePath(packData.artistProfile?.avatar || packData.artistProfile?.imageProfile || packData.artistProfile?.imageArtist || packData.imageProfile))}" class="artist-image">
           <p class="artist">${packData.artist}</p>
 
         <button class="js-download-pack"
