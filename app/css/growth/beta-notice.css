@@ -1,0 +1,8 @@
+.beta-welcome-dialog { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none; margin:0; padding:0; border:0; background:transparent; color:inherit; }
+.beta-welcome-dialog::backdrop { background:transparent; }
+.beta-welcome .pre-v1-commercial-notice-card { border-color:#ff6e79; background:radial-gradient(circle at 90% 0%, #601b27 0, transparent 56%), linear-gradient(145deg,#32131c,#180b12); }
+.beta-welcome .pre-v1-commercial-notice-icon, .beta-welcome .pre-v1-commercial-notice-eyebrow { border-color:#f9758055; color:#ffabb2; background:#ff586824; box-shadow:none; }
+.beta-welcome h2, .beta-welcome .beta-welcome-history { color:#ff9da5; }
+.beta-welcome .pre-v1-commercial-notice-copy { color:#f8e3e7; }
+.beta-welcome .beta-welcome-history { font-weight:700; }
+.beta-welcome .pre-v1-commercial-notice-close:focus-visible { outline:2px solid #ffabb2; outline-offset:3px; }

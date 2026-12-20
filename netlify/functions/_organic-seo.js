@@ -214,7 +214,7 @@ function shell({ event, apiBase, head, markup, type }) {
 <head>${head}</head>
 <body class="public-catalog-page" data-public-catalog-type="${escapeHtml(type)}" data-public-catalog-load="false">
   <main class="public-catalog-shell">
-    <a class="public-catalog-brand" href="/home.html"><img src="/assets/image/logo-sonara-pack.PNG" alt="" width="44" height="44"><span>Sonara Pack</span></a>
+    <a class="public-catalog-brand" href="/catalog"><img src="/assets/image/logo-sonara-pack.PNG" alt="" width="44" height="44"><span>Sonara Pack</span></a>
     <section data-public-catalog-root>${markup}</section>
     <nav class="public-catalog-pillar-links" aria-label="Pages publiques Sonara Pack">
       <a href="/how-it-works">Comment ça marche</a>
@@ -292,7 +292,7 @@ function renderPackPage(event, apiBase, pack) {
       ${visibleSemanticMarkup(pack.semantic)}
       <section class="public-catalog-section"><h2>Aperçu audio</h2><div class="public-catalog-audio-list">${previews}</div></section>
       <section class="public-catalog-section public-catalog-license"><h2>Licence</h2><p>${escapeHtml(pack.license?.name || "Licence standard Sonara")}</p></section>
-      <div class="public-catalog-actions"><a class="public-catalog-action primary" href="${escapeHtml(onboardingHref(`/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}`))}">Découvrir sur Sonara Pack</a><a class="public-catalog-action" href="/home.html">Retour au catalogue</a></div>
+      <div class="public-catalog-actions"><a class="public-catalog-action primary" href="${escapeHtml(onboardingHref(`/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}`))}">Se connecter ou créer un compte pour télécharger</a><a class="public-catalog-action" href="/catalog">Retour au catalogue</a></div>
     </div>
   </article>`;
 
@@ -366,7 +366,7 @@ function renderTrackPage(event, apiBase, pack, track) {
       ${semanticLinksMarkup(pack.seoLinks)}
       ${visibleSemanticMarkup(track.semantic)}
       <section class="public-catalog-section"><h2>Aperçu audio</h2><div class="public-catalog-audio-list">${audioMarkup(track) || "<p>Aucun aperçu audio disponible.</p>"}</div></section>
-      <div class="public-catalog-actions"><a class="public-catalog-action primary" href="${escapeHtml(onboardingHref(`/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}&trackId=${encodeURIComponent(track.id)}`))}">Ouvrir le pack complet</a><a class="public-catalog-action" href="/home.html">Retour au catalogue</a></div>
+      <div class="public-catalog-actions"><a class="public-catalog-action primary" href="${escapeHtml(onboardingHref(`/app/pages/catalog/pack.html?id=${encodeURIComponent(pack.id)}&trackId=${encodeURIComponent(track.id)}`))}">Se connecter ou créer un compte pour télécharger</a><a class="public-catalog-action" href="/catalog">Retour au catalogue</a></div>
     </div>
   </article>`;
 
@@ -481,7 +481,9 @@ function renderCollectionPage(
     <div class="public-catalog-list" id="packs">${firstCards}</div>
     ${morePacks}
     ${promoGallery}
-    <div class="public-catalog-actions"><a class="public-catalog-action" href="/home.html">Retour au catalogue</a></div>
+    <div class="public-catalog-actions">${isCatalogRoot
+      ? '<a class="public-catalog-action primary" href="/app/pages/auth/inscription.html">Se connecter ou créer un compte</a>'
+      : '<a class="public-catalog-action" href="/catalog">Retour au catalogue</a>'}</div>
   </article>`;
   return shell({
     event,

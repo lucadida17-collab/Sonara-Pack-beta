@@ -140,6 +140,19 @@ button {
   gap: 16px;
 }
 
+.beta-access {
+  width: min(100% - 40px, 480px);
+  margin: 0 auto 24px;
+  text-align: center;
+}
+
+.beta-access-open { max-width:100%; }
+.beta-access-open span { color:#bfbfbf; }
+.beta-access-open:focus-visible, .beta-entrance-notice .beta-access-continue:focus-visible { outline:2px solid #fff; outline-offset:3px; }
+.beta-entrance-notice.pre-v1-commercial-notice { background:#090609; }
+.beta-entrance-notice .beta-access-continue { margin-top:20px; color:#fff; border-color:#ff6e79; background:#731e31; text-decoration:none; }
+body.chaos:has(> #beta-entrance-notice[open]) > :not(#beta-entrance-notice) { visibility:hidden; }
+
 .chaos-card {
   position: relative;
 

@@ -1496,6 +1496,64 @@ function bindFounderPackCatalog() {
   });
 }
 
+async function bindFounderBetaDemo() {
+  const panel = content.querySelector("[data-founder-beta-demo]");
+  if (!panel) return;
+  const form = panel.querySelector("form");
+  const pack = form.elements.pack;
+  const track = form.elements.track;
+  const save = form.querySelector("button");
+  const status = panel.querySelector("[role=status]");
+  const textOption = (label, value = "") => new Option(label, value);
+  let choices = [];
+  let selection = null;
+
+  function tracks(selected = "") {
+    const item = choices.find(item => item.id === pack.value);
+    track.replaceChildren(textOption("Choisir un extrait"));
+    for (const entry of item?.tracks || []) track.add(textOption(entry.title + (entry.fullDemo ? " · écoute intégrale disponible" : " · extrait seul"), entry.id));
+    if (selected) track.value = selected;
+    track.disabled = !item;
+    save.disabled = !track.value;
+  }
+
+  try {
+    const data = await api("/beta-demo");
+    if (!panel.isConnected) return;
+    if (data.environment !== state.environment) throw Error("Environnement Founder incorrect.");
+    if (!data.enabled) {
+      status.textContent = "Le mode bêta n’est pas actif dans cet environnement.";
+      return;
+    }
+    choices = asArray(data.choices);
+    selection = data.selection;
+    pack.replaceChildren(textOption("Choisir un pack publié"));
+    for (const entry of choices) pack.add(textOption(entry.title + " · " + entry.artist, entry.id));
+    if (selection?.packId) pack.value = selection.packId;
+    tracks(selection?.trackId);
+    form.hidden = false;
+    status.textContent = choices.length ? "Choisissez le pack et l’extrait à montrer sans inscription." : "Aucun pack publié avec extrait dans cet environnement.";
+  } catch (error) {
+    status.textContent = error.message || "Réglage de la démo indisponible.";
+    return;
+  }
+
+  pack.addEventListener("change", () => tracks());
+  track.addEventListener("change", () => { save.disabled = !track.value; });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!pack.value || !track.value) return;
+    const body = JSON.stringify({ packId:pack.value, trackId:track.value });
+    pack.disabled = track.disabled = save.disabled = true;
+    try {
+      await api("/beta-demo", { method:"PATCH", body });
+      status.textContent = "Pack de démo enregistré pour " + environmentLabel(state.environment) + ".";
+    } catch (error) {
+      status.textContent = error.message || "Impossible d’enregistrer le choix.";
+    } finally { pack.disabled = track.disabled = save.disabled = false; }
+  });
+}
+
 async function renderPackCatalog() {
   stopFounderPackPreview();
   content.innerHTML = `<section class="loading-card">Classement des packs Sonara…</section>`;
@@ -1519,6 +1577,16 @@ async function renderPackCatalog() {
           </div>
           ${environmentBadge(state.environment)}
         </div>
+        <section class="panel" data-founder-beta-demo>
+          <div class="panel-head"><div><p class="eyebrow">Pré-V1</p><h3>Pack de démo bêta</h3></div></div>
+          <p role="status">Chargement du réglage…</p>
+          <form hidden>
+            <label>Pack publié <select name="pack" required></select></label>
+            <label>Morceau de démo <select name="track" required></select></label>
+            <button type="submit" class="secondary-button" disabled>Mettre en avant</button>
+          </form>
+        </section>
+
         <div class="founder-pack-catalog-kpis">
           <article><span>Packs publiés</span><strong>${founderPackStatValue(items.length)}</strong></article>
           <article><span>Téléchargements</span><strong>${founderPackStatValue(totalDownloads)}</strong></article>
@@ -1535,6 +1603,7 @@ async function renderPackCatalog() {
       </section>`;
 
     bindFounderPackCatalog();
+    bindFounderBetaDemo();
     icons();
   } catch (error) {
     content.innerHTML = errorState(error.message);

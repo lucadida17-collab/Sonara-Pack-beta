@@ -1238,6 +1238,15 @@ function registerOrganicVisibility({
     return Array.isArray(packs) ? packs : [];
   }
 
+  const { createBetaDemoStore, registerBetaDemo } = require("./beta-demo");
+  registerBetaDemo({
+    app, environment:runtimeEnvironment, requireFounderKey,
+    store:createBetaDemoStore({ db, dataDir, environment:runtimeEnvironment }),
+    isEnabled:() => commercialPolicy?.mode === "PRE_V1",
+    getPacks:async () => (await visiblePacks()).map(pack => publicPack(pack)),
+    resolveCover:mediaUrl
+  });
+
   async function seoRadarPages() {
     const packs = await visiblePacks();
     const readiness = buildSeoFacetReadiness(packs);

@@ -1093,10 +1093,36 @@ function renderChoicePage() {
 <h1> Bienvenue sur Sonara Pack </h1>
 
 <p>
-Choisis comment tu veut utiliser la plateforme.
+Choisis comment tu veux utiliser la plateforme.
 </p>
 </section>
 
+
+<section class="beta-access">
+  <button type="button" class="login-btn beta-access-open" aria-haspopup="dialog" aria-controls="beta-entrance-notice">Compte bêta <span>· Sans inscription</span></button>
+</section>
+<dialog id="beta-entrance-notice" class="beta-welcome-dialog" aria-labelledby="beta-entrance-title" aria-describedby="beta-entrance-description">
+  <section class="pre-v1-commercial-notice show beta-welcome beta-entrance-notice">
+    <div class="pre-v1-commercial-notice-card">
+      <button type="button" class="pre-v1-commercial-notice-close" aria-label="Fermer la notice" autofocus>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      <div class="pre-v1-commercial-notice-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 4.9 2.8 18A1.3 1.3 0 0 0 4 20h16a1.3 1.3 0 0 0 1.2-2L13.7 4.9a2 2 0 0 0-3.4 0z"/></svg>
+        </div>
+      <span class="pre-v1-commercial-notice-eyebrow">Notice d’avertissement</span>
+      <h2 id="beta-entrance-title">Essayez Sonara Pack sans inscription</h2>
+      <div id="beta-entrance-description" class="pre-v1-commercial-notice-copy">
+        <p><strong>Ce que vous allez voir.</strong> L’Accueil et la Bibliothèque sont des aperçus simplifiés, avec un seul pack du catalogue de Sonara Pack.</p>
+        <p><strong>Ce que vous pouvez essayer.</strong> L’espace « Créer » est une simulation. Sur la vraie plateforme, les artistes ont un tableau de bord et un système de licences. Ici, vous ne pouvez ni télécharger ni publier de pack.</p>
+        <p><strong>Pour télécharger.</strong> Créez un compte ou connectez-vous. Votre compte permet de retrouver le téléchargement en cas de fraude ou de signalement.</p>
+        <p class="beta-welcome-history">Cette démo s’inspire de l’ancien Sonara Pack. Elle ne représente ni la plateforme actuelle ni son parcours d’inscription.</p>
+        <p>Le mode bêta sera retiré au lancement de la V1 officielle.</p>
+      </div>
+      <a class="login-btn beta-access-continue" href="/app/pages/growth/beta-guest.html#accueil">Explorer Sonara Pack</a>
+    </div>
+  </section>
+</dialog>
 
 <section class="chaos-page">
 
@@ -1143,6 +1169,13 @@ const btnLogin = document.querySelector(".login-btn")
 btnLogin.addEventListener("click", () =>{
   renderLogin();
 })
+
+const betaEntrance = chaosPage.querySelector("#beta-entrance-notice");
+const openBetaEntrance = chaosPage.querySelector(".beta-access-open");
+openBetaEntrance.addEventListener("click", () => betaEntrance.showModal());
+betaEntrance.querySelector(".pre-v1-commercial-notice-close").addEventListener("click", () => betaEntrance.close());
+betaEntrance.querySelector(".beta-access-continue").addEventListener("click", () => betaEntrance.close());
+betaEntrance.addEventListener("close", () => openBetaEntrance.focus({ preventScroll:true }));
 
   const btnCardChoice = document.querySelector(".chaos-card");
 

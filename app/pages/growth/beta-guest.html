@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, follow">
+  <meta name="theme-color" content="#090e18">
+  <title>Sonara Pack · Compte bêta</title>
+  <link rel="icon" href="/assets/image/logo-sonara-pack.PNG">
+  <link rel="stylesheet" href="/app/css/home/pre-v1-notice.css?v=v1-launch-final-20261215">
+  <link rel="stylesheet" href="/app/css/growth/beta-notice.css?v=pre-v1-beta-warning-v1">
+  <link rel="stylesheet" href="/app/css/growth/beta-guest.css?v=pre-v1-beta-welcome-v2">
+  <script src="/app/js/growth/beta-guest.js?v=pre-v1-beta-welcome-v1" defer></script>
+</head>
+<body>
+  <dialog id="beta-welcome-notice" class="beta-welcome-dialog" aria-labelledby="beta-welcome-title" aria-describedby="beta-welcome-description">
+    <section class="pre-v1-commercial-notice show beta-welcome">
+      <div class="pre-v1-commercial-notice-card">
+        <button type="button" class="pre-v1-commercial-notice-close" aria-label="Fermer la notice" autofocus>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+        <div class="pre-v1-commercial-notice-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4m0 4h.01M10.3 4.9 2.8 18A1.3 1.3 0 0 0 4 20h16a1.3 1.3 0 0 0 1.2-2L13.7 4.9a2 2 0 0 0-3.4 0z"/></svg>
+        </div>
+        <span class="pre-v1-commercial-notice-eyebrow">Mode découverte · Démo de test</span>
+        <h2 id="beta-welcome-title">Attention : ceci n’est pas le Sonara Pack actuel</h2>
+        <div id="beta-welcome-description" class="pre-v1-commercial-notice-copy">
+          <p><strong>Accueil et Bibliothèque.</strong> Vous voyez un aperçu simplifié avec un seul pack du catalogue. Vous pouvez l’écouter, mais pas le télécharger.</p>
+          <p><strong>Création de pack.</strong> L’espace « Créer » est une simulation : rien n’est publié. Sur la vraie plateforme, les artistes ont un tableau de bord et un système de licences.</p>
+          <p class="beta-welcome-history">Cette démo s’inspire de l’ancien Sonara Pack. Elle ne représente ni la plateforme actuelle ni son parcours d’inscription.</p>
+        </div>
+      </div>
+    </section>
+  </dialog>
+  <div class="beta-shell">
+    <aside class="beta-side">
+      <a class="beta-brand" href="#accueil" aria-label="Sonara Pack, accueil">
+        <img src="/assets/image/logo-sonara-pack.PNG" alt="" width="42" height="42">
+        <span>Sonara Pack <small>Compte bêta</small></span>
+      </a>
+      <nav class="beta-nav" aria-label="Navigation du compte bêta">
+        <a href="#accueil" data-beta-nav="accueil" aria-current="page"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3z M9 20v-6h6v6"/></svg>Accueil</a>
+        <a href="#creer" data-beta-nav="creer"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/></svg>Créer</a>
+        <a href="#bibliotheque" data-beta-nav="bibliotheque"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5v14m4-14v14m4-14v14m3-13 5 12"/></svg>Bibliothèque</a>
+      </nav>
+    </aside>
+    <div class="beta-workspace">
+      <header class="beta-header">
+        <div><p class="beta-kicker">Mode découverte</p><h1 id="beta-title" tabindex="-1">Accueil</h1></div>
+        <a class="beta-profile" href="/app/pages/auth/inscription.html" aria-label="Retour à l’inscription" title="Retour à l’inscription">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+        </a>
+        <p class="beta-access-banner"><strong>Démo de test · Un seul pack de démo</strong><span>Cet aperçu s’inspire de l’ancien Sonara Pack et ne représente pas la plateforme actuelle. Le catalogue complet, le tableau de bord artiste et la Bibliothèque complète ne sont pas accessibles en mode bêta.</span></p>
+      </header>
+      <main>
+        <noscript><p>Activez JavaScript pour explorer le mode bêta.</p></noscript>
+        <section id="accueil" data-beta-view>
+          <div class="beta-intro">
+            <h2>Explorez Sonara Pack sans inscription</h2>
+            <p>Écoutez le pack de démonstration. Un compte inscrit donne accès à l’Accueil complet et aux autres packs.</p>
+          </div>
+          <p data-beta-demo-status role="status">Chargement de l’extrait…</p>
+          <article class="beta-card" id="beta-home-demo" hidden>
+            <span class="beta-badge">Pack de démo</span>
+            <img class="beta-cover" width="480" height="480" alt="" hidden>
+            <h3></h3>
+            <p data-beta-credit></p>
+            <audio controls controlslist="nodownload" preload="metadata" aria-label="Écouter l’extrait"></audio>
+            <p><a class="beta-catalog-entry" href="/app/pages/auth/inscription.html">Créer un compte pour découvrir les autres packs</a></p>
+          </article>
+        </section>
+        <section id="creer" data-beta-view hidden>
+          <div class="beta-intro">
+            <button type="button" class="beta-action" id="beta-create-toggle" aria-expanded="false" aria-controls="beta-create">Créer un pack</button>
+            <p>Cet atelier simule la création d’un pack. Le vrai tableau de bord artiste et le système de licences sont sur Sonara Pack. Rien n’est envoyé ni publié.</p>
+          </div>
+          <div id="beta-create" hidden>
+            <nav class="beta-steps" aria-label="Étapes de création du pack">
+              <button type="button" data-beta-step="0" aria-current="step">Pack</button>
+              <button type="button" data-beta-step="1">Contenu</button>
+              <button type="button" data-beta-step="2">Contrôle audio</button>
+              <button type="button" data-beta-step="3">Licence</button>
+            </nav>
+            <div class="beta-setup">
+              <section data-beta-panel><h2>Identité du pack</h2><label>Titre <input type="text" maxlength="100" placeholder="Mon pack de démo"></label><label>Description <textarea rows="3" maxlength="500"></textarea></label><label>Pochette (sur cet appareil) <input type="file" accept="image/*"></label></section>
+              <section data-beta-panel hidden><h2>Contenu</h2><label>Titre du morceau <input type="text" maxlength="100"></label><label>Fichier MP3 (sur cet appareil) <input type="file" id="beta-upload" accept="audio/mpeg,.mp3"></label></section>
+              <section data-beta-panel hidden><h2>Contrôle audio</h2><audio id="beta-local-audio" controls controlslist="nodownload" preload="none" hidden></audio><p id="beta-local-audio-note">Sélectionnez un MP3 à l’étape Contenu pour l’écouter ici.</p><details open><summary>Temps fort</summary><label>Début de l’extrait (secondes) <input type="number" min="0" value="0" step="0.1" id="beta-preview-start"></label><button type="button" id="beta-play-preview">Écouter l’extrait</button></details><details><summary>Écoute intégrale</summary><label>Début du morceau (secondes) <input type="number" min="0" value="0" step="0.1" id="beta-full-start"></label><label>Fin du morceau (secondes) <input type="number" min="0" step="0.1" id="beta-full-end"></label><button type="button" id="beta-play-full">Écouter la plage</button></details><p id="beta-audio-status" role="status"></p></section>
+              <section data-beta-panel hidden><h2>Licence</h2><label>Conditions de démo <textarea rows="3" maxlength="500"></textarea></label><p>L’inscription artiste est nécessaire pour publier le pack.</p></section>
+              <div class="beta-step-actions"><button type="button" id="beta-back" hidden>Retour</button><button type="button" id="beta-next">Suivant</button><a class="beta-action" id="beta-signup" href="/app/pages/auth/inscription.html" hidden>Créer un compte artiste</a></div>
+            </div>
+          </div>
+        </section>
+        <section id="bibliotheque" data-beta-view hidden>
+          <div class="beta-intro">
+            <h2>Mes téléchargements</h2>
+            <p>Voici un morceau de démonstration pour découvrir la Bibliothèque. Ce morceau est là uniquement pour l’écoute.</p>
+          </div>
+          <p id="beta-library-listening-note" hidden></p>
+          <p data-beta-demo-status role="status">Chargement du morceau de démo…</p>
+          <article class="beta-card" id="beta-demo" hidden>
+            <span class="beta-badge">Bibliothèque de démo</span>
+            <img class="beta-cover" width="480" height="480" alt="" hidden>
+            <h3></h3>
+            <p data-beta-credit></p>
+            <audio controls controlslist="nodownload" preload="metadata" aria-label="Écouter l’extrait"></audio>
+          </article>
+        </section>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
