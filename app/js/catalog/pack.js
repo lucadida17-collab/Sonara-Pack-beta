@@ -384,6 +384,26 @@ function renderPackLicenseNotice(pack, selectedItem = null) {
   window.SonaraI18n?.refresh?.();
 }
 
+function fitPackLicenseTitle() {
+  const title = document.getElementById("licenseNoticeTitle");
+  if (!title) return;
+  title.style.removeProperty("--license-title-fit");
+  if (!title.clientWidth || !title.textContent.trim()) return;
+
+  const start = parseFloat(window.getComputedStyle(title).fontSize);
+  const root = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+  const min = Math.min(start, Math.max(16, 1.125 * (root || 16)));
+  if (!Number.isFinite(start)) return;
+
+  // Aim for two lines but never truncate, including when zoom makes the column narrow.
+  let size = start;
+  while (title.scrollHeight > size * 1.05 * 2 + 1 && size > min) {
+    size = Math.max(min, size - 1);
+    title.style.setProperty("--license-title-fit", size + "px");
+  }
+}
+
+window.addEventListener("resize", fitPackLicenseTitle, { passive: true });
 function openPackLicenseNotice(selectedItem = null) {
   if (packData?.isAutoPlaylist && (!selectedItem || selectedItem === packData)) {
     renderPlaylistLicenseNotice(packData);
@@ -394,6 +414,8 @@ function openPackLicenseNotice(selectedItem = null) {
   if (!overlay) return;
   overlay.style.display = "flex";
   document.body.classList.add("license-modal-open");
+  fitPackLicenseTitle();
+  document.fonts?.ready?.then(fitPackLicenseTitle);
   overlay.querySelector(".notice-close")?.focus();
 }
 
