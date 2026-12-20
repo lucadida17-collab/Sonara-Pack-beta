@@ -1697,3 +1697,35 @@ body.creator-shop-theme-midi .artist-shop-product {
 body.creator-shop-theme-midi .artist-shop-product-type {
   background: rgba(255,255,255,.84);
 }
+
+/* Espace artiste : une seule pochette derrière les contenus, pas derrière la navigation. */
+body.creator-dashboard-body:not(.creator-shop-mode) .scroll-zone.has-creator-published-cover {
+  background: linear-gradient(160deg, rgba(5, 9, 18, .52), rgba(5, 9, 18, .74)),
+    var(--creator-published-cover) center 44% / cover no-repeat, #07090e;
+}
+
+body.creator-dashboard-body:not(.creator-shop-mode) .creator-page :is(
+  .creator-header, .creator-action, .creator-action-icon, .stat-card,
+  .creator-missions, .creator-mission-card, .creator-missions-summary
+) {
+  background: transparent;
+}
+
+body.creator-dashboard-body:not(.creator-shop-mode) .creator-page :is(.creator-action, .stat-card) {
+  border-color: rgba(224, 242, 255, .4);
+}
+
+body.creator-dashboard-body:not(.creator-shop-mode) .creator-page .creator-action:not(.is-locked):hover {
+  border-color: rgba(111, 233, 255, .78);
+}
+
+body.creator-dashboard-body:not(.creator-shop-mode) .creator-page .creator-action:focus-visible {
+  outline: 2px solid #9deaff;
+  outline-offset: 3px;
+}
+
+body.creator-dashboard-body:not(.creator-shop-mode) .has-creator-published-cover :is(
+  .creator-action-copy small, .stat-card span, .creator-subtitle
+) {
+  color: #e2edf8;
+}

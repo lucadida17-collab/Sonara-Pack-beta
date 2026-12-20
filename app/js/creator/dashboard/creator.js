@@ -830,6 +830,48 @@ async function refreshCreatorMissions(attempt = 0) {
   }
 }
 
+function getCreatorDashboardCover(packs, apiUrl) {
+  function publicationTime(pack) {
+    for (const date of [pack.publishedAt, pack.moderatedAt, pack.createdAt]) {
+      const time = Date.parse(date);
+      if (Number.isFinite(time)) return time;
+    }
+    return -Infinity;
+  }
+
+  let latest = null;
+  for (const pack of Array.isArray(packs) ? packs : []) {
+    if (String(pack?.status || "").toLowerCase() !== "approved" || pack.moderationHidden === true) continue;
+    if (!latest || publicationTime(pack) > publicationTime(latest)) latest = pack;
+  }
+
+  const raw = typeof latest?.coverPack === "string" ? latest.coverPack.trim() : "";
+  if (!raw) return "";
+  try {
+    const source = /^[a-z][a-z0-9+.-]*:|^\/\//i.test(raw)
+      ? raw
+      : `${apiUrl}/uploads/${raw.replace(/^\/+/, "").replace(/^uploads\//, "")}`;
+    const url = new URL(source, apiUrl);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
+function showCreatorDashboardCover(packs, apiUrl) {
+  if (creatorShopMode) return;
+  const panel = creatorPage.closest(".scroll-zone");
+  const source = getCreatorDashboardCover(packs, apiUrl);
+  if (!panel || !source) return;
+
+  const image = new Image();
+  image.onload = () => {
+    panel.style.setProperty("--creator-published-cover", `url(${JSON.stringify(source)})`);
+    panel.classList.add("has-creator-published-cover");
+  };
+  image.src = source;
+}
+
 async function refreshCreatorDashboardStats() {
   const accountId = getCreatorAccountId();
   if (!accountId) return;
@@ -837,13 +879,15 @@ async function refreshCreatorDashboardStats() {
   try {
     const apiUrl = await waitForApiUrl();
     const response = await fetch(
-      `${apiUrl}/api/creator/packs/${encodeURIComponent(accountId)}`
+      `${apiUrl}/api/creator/packs/${encodeURIComponent(accountId)}`, { cache: "no-store" }
     );
     const data = await readCreatorJson(response);
 
     if (!response.ok) {
       throw new Error(data.message || "Statistiques Creator indisponibles.");
     }
+
+    showCreatorDashboardCover(data.packs, apiUrl);
 
     if (creatorPackCountElement) {
       creatorPackCountElement.textContent = String(data.stats?.packCount || 0);
