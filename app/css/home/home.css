@@ -3153,13 +3153,13 @@ body.home .sonara-pack-book-card .sonara-book-cover {
   body.home.home-local-v1 .home-view-all-grid { gap: 14px 12px; }
 }
 
-/* Pochette décorative du dernier pack publié, sans modifier le rail. */
-body.home .home-distribution-recent {
+/* Pochette du pack mis en avant, sans modifier le rail. */
+body.home .home-distribution-section.has-section-backdrop {
   position: relative;
   isolation: isolate;
 }
 
-.home-distribution-recent > .home-recent-backdrop {
+.has-section-backdrop > .home-section-backdrop {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -3174,7 +3174,7 @@ body.home .home-distribution-recent {
 }
 
 @media (max-width: 700px) {
-  .home-distribution-recent > .home-recent-backdrop {
+  .has-section-backdrop > .home-section-backdrop {
     object-position: 58% center;
   }
 }

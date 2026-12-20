@@ -5297,3 +5297,13 @@ body.library.library-local-v1 .library-proof-in-help summary:focus-visible { out
 body.library.library-local-v1 .library-proof-in-help[open] .library-proof-formats { margin-top: .45rem; }
 body.library.library-local-v1 .library-proof-downloads .library-proof-download-hint { margin: .35rem 0; overflow-wrap: anywhere; }
 body.library.library-local-v1 .library-proof-downloads [role="status"]:empty { display: none; }
+/* Bibliothèque : sur ordinateur, le titre reste aligné à côté de la pochette. */
+@media (min-width: 900px) {
+  body.library .download-pack-page:not(.library-pack-owned-local) > .pack-hero > .pack-info {
+    min-width: 0;
+  }
+  body.library .download-pack-page:not(.library-pack-owned-local) > .pack-hero > .pack-info > .title {
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+}

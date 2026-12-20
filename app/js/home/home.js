@@ -1468,8 +1468,8 @@ function escapeHomeHtml(value = "") {
     .replace(/'/g, "&#039;");
 }
 
-function getHomeRecentBackdrop(section) {
-  if (section?.kind !== "recent" || !Array.isArray(section.items)) return "";
+function getHomeSectionBackdrop(section) {
+  if (!Array.isArray(section?.items) || ["artists", "tracks"].includes(section.kind)) return "";
 
   const publishedTime = (pack) => {
     for (const date of [pack.publishedAt, pack.createdAt, pack.moderatedAt]) {
@@ -1478,12 +1478,14 @@ function getHomeRecentBackdrop(section) {
     }
     return 0;
   };
-  const latest = section.items.reduce((current, pack) =>
-    (!current || publishedTime(pack) > publishedTime(current)) ? pack : current
-  , null);
-  if (!latest) return "";
+  const packs = section.items.filter((item) => item && !item.isAutoPlaylist);
+  const featured = section.kind === "recent"
+    ? packs.reduce((current, pack) =>
+        !current || publishedTime(pack) > publishedTime(current) ? pack : current, null)
+    : packs[0];
+  if (!featured) return "";
 
-  const source = getFilePath(getPackCoverValue(latest));
+  const source = getFilePath(getPackCoverValue(featured));
   if (!source) return "";
   try {
     const url = new URL(source, window.location.href);
@@ -1519,7 +1521,7 @@ function createDistributionSectionMarkup(
 
   const isArtistSection =
     kind === "artists";
-  const backdrop = getHomeRecentBackdrop(section);
+  const backdrop = getHomeSectionBackdrop(section);
 
   const publicCategoryHref = (() => {
     if (kind !== "category" || !Array.isArray(section?.items) || section.items.length < 3) return "";
@@ -1541,10 +1543,10 @@ function createDistributionSectionMarkup(
 
   return `
     <section
-      class="pack-categorie home-distribution-section home-distribution-${kind}"
+      class="pack-categorie home-distribution-section home-distribution-${kind}${backdrop ? " has-section-backdrop" : ""}"
       data-distribution-section="${escapeHomeHtml(sectionId)}"
     >
-      ${backdrop ? `<img class="home-recent-backdrop" src="${escapeHomeHtml(backdrop)}" alt="" aria-hidden="true" decoding="async">` : ""}
+      ${backdrop ? `<img class="home-section-backdrop" src="${escapeHomeHtml(backdrop)}" alt="" aria-hidden="true" loading="lazy" decoding="async">` : ""}
       <div class="categorie-header">
         <div class="category-heading-group">
           <div class="category-heading-copy">
