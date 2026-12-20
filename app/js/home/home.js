@@ -1468,6 +1468,31 @@ function escapeHomeHtml(value = "") {
     .replace(/'/g, "&#039;");
 }
 
+function getHomeRecentBackdrop(section) {
+  if (section?.kind !== "recent" || !Array.isArray(section.items)) return "";
+
+  const publishedTime = (pack) => {
+    for (const date of [pack.publishedAt, pack.createdAt, pack.moderatedAt]) {
+      const timestamp = Date.parse(date);
+      if (Number.isFinite(timestamp)) return timestamp;
+    }
+    return 0;
+  };
+  const latest = section.items.reduce((current, pack) =>
+    (!current || publishedTime(pack) > publishedTime(current)) ? pack : current
+  , null);
+  if (!latest) return "";
+
+  const source = getFilePath(getPackCoverValue(latest));
+  if (!source) return "";
+  try {
+    const url = new URL(source, window.location.href);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
 function createDistributionSectionMarkup(
   section,
   index
@@ -1494,6 +1519,7 @@ function createDistributionSectionMarkup(
 
   const isArtistSection =
     kind === "artists";
+  const backdrop = getHomeRecentBackdrop(section);
 
   const publicCategoryHref = (() => {
     if (kind !== "category" || !Array.isArray(section?.items) || section.items.length < 3) return "";
@@ -1518,6 +1544,7 @@ function createDistributionSectionMarkup(
       class="pack-categorie home-distribution-section home-distribution-${kind}"
       data-distribution-section="${escapeHomeHtml(sectionId)}"
     >
+      ${backdrop ? `<img class="home-recent-backdrop" src="${escapeHomeHtml(backdrop)}" alt="" aria-hidden="true" decoding="async">` : ""}
       <div class="categorie-header">
         <div class="category-heading-group">
           <div class="category-heading-copy">
