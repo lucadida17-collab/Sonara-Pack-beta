@@ -49,6 +49,7 @@ async function loadDynamicHeader() {
     container.innerHTML = await response.text();
 
     initDynamicHeader();
+    installSonaraLocalRefresh();
   } catch (error) {
     console.error("Erreur header :", error);
   }
@@ -326,4 +327,22 @@ async function setupArtistInbox() {
   window.addEventListener("pageshow",event=>{if(event.persisted){clearInterval(timer);timer=setInterval(()=>refresh(),60000);refresh();}});
   await refresh();
   window.SonaraI18n?.refresh?.();
+}
+
+function installSonaraLocalRefresh() {
+  if (typeof SONARA_ENV === 'undefined' || SONARA_ENV !== 'local' ||
+      window !== window.top || document.querySelector('.library-content')) return;
+  const setup = () => {
+    if (!window.sonaraMountLibraryContinuity || document.querySelector('.sonara-refresh-bar')) return;
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = '/app/css/catalog/library-continuity.css?v=14';
+    document.head.append(style);
+    window.sonaraMountLibraryContinuity({standalone:true});
+  };
+  if (window.sonaraMountLibraryContinuity) { setup(); return; }
+  const script = document.createElement('script');
+  script.src = '/app/js/components/navigation/library-continuity.js?v=update-v1-phase';
+  script.addEventListener('load',setup,{once:true});
+  document.head.append(script);
 }

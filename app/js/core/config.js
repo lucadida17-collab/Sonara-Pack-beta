@@ -152,6 +152,7 @@ const SonaraCommercial = (() => {
   const fallbackState = Object.freeze({
     environment: SONARA_ENV,
     confirmedByApi: false,
+    libraryContinuityEnabled: false,
     mode: "PRE_V1",
     paymentsActive: false,
     bankAccessible: false,

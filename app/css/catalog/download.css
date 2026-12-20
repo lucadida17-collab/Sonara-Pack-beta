@@ -482,3 +482,15 @@ body.Download.has-download-cover > .download-page {
   position: relative;
   z-index: 1;
 }
+
+/* Transparent download panels */
+.download-mobile-card,
+.download-desktop-card:has(.download-loader),
+.download-after-shell {
+  background: transparent;
+}
+
+.download-mobile-card::before,
+.download-desktop-card:has(.download-loader)::before {
+  content: none;
+}

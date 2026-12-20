@@ -37,6 +37,9 @@ function createCommercialPolicy({ environment, paymentSwitch = true } = {}) {
 
   const state = Object.freeze({
     environment: env,
+    // Phase V1 post-lancement. La production Pré-V1 reste verrouillée.
+    libraryContinuityEnabled: (env === "local" || (env === "test" && commercialRequested)) &&
+      String(process.env.UPDATE_V1 || "").trim() === "true",
     mode,
     paymentsActive,
     bankAccessible: paymentsActive,

@@ -1,0 +1,13 @@
+.sonara-continuity{position:fixed;inset:0;z-index:2147482000;display:flex;flex-direction:column;background:#080e1b;color:#f5f8ff}
+.sonara-continuity iframe{display:block;width:100%;flex:1;min-height:0;border:0;background:#080e1b}
+.sonara-continuity-controls[hidden]{display:none}
+
+.sonara-refresh-anchor{margin-block-start:var(--sonara-refresh-room,0px)}
+.sonara-refresh-bar{position:absolute;z-index:2;display:flex;align-items:center;color:#c4d5f1}
+.sonara-refresh-btn,.sonara-refresh-btn:hover{width:32px;height:24px;display:grid;place-items:center;padding:0;color:#dcecff;background:rgba(160,194,249,.12);border:0;border-radius:8px;box-shadow:none;cursor:pointer}
+.sonara-refresh-btn:hover{color:#fff;background:rgba(160,194,249,.2)}
+.sonara-refresh-btn svg{width:20px;height:20px}
+.sonara-refresh-btn:disabled{opacity:.55;cursor:progress}
+.sonara-refresh-btn:focus-visible{outline:2px solid #8fcfff;outline-offset:-2px}
+.sonara-refresh-status{position:absolute;left:100%;margin-left:.35rem;white-space:nowrap;font-size:.77rem}
+.sonara-refresh-status:empty{display:none}

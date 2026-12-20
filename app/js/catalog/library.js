@@ -33,10 +33,10 @@ function setLibraryAmbientCover(item = null) {
     document.body.classList.toggle("has-library-cover", Boolean(url));
 }
 
-// PRE-V1 gratuite : l'audio de la bibliothèque ne joue que lorsque
-// cette page est active à l'écran (pas de lecture en arrière-plan).
+// La lecture en arrière-plan des pistes intégrales est essayée en LOCAL uniquement.
 let libraryAudioInForeground = !document.hidden;
 let libraryCurrentAudioElement = null;
+let libraryParkedView = null;
 const libraryPlayPending = new WeakMap();
 const libraryPlayIntent = new WeakMap();
 
@@ -74,16 +74,29 @@ for (const name of ["waiting", "stalled", "playing", "pause", "ended", "error", 
   }, true);
 }
 
-function canPlayLibraryAudioInForeground() {
-  return libraryAudioInForeground && !document.hidden;
+function isLibraryContinuityEnabled() {
+  const state = window.SonaraCommercial?.getState?.();
+  return state?.confirmedByApi === true && state.libraryContinuityEnabled === true &&
+    state.environment === SONARA_ENV && (SONARA_ENV === "local" || SONARA_ENV === "test");
 }
 
-function pauseLibraryAudioInBackground() {
+function canKeepLibraryTrackInBackground(audio) {
+  return isLibraryContinuityEnabled() &&
+    audio === libraryCurrentAudioElement && audio?.isConnected &&
+    Boolean(audio.dataset.sonaraFullFallback) && audio.dataset.sonaraStopped !== "1";
+}
+
+function canPlayLibraryAudio(audio) {
+  return (libraryAudioInForeground && !document.hidden) || canKeepLibraryTrackInBackground(audio);
+}
+
+function pauseLibraryAudioInBackground(keepCurrent = false) {
   libraryAudioInForeground = false;
   // Inclut les pistes desktop/mobile, la cover et une piste déjà détachée du DOM.
   const audios = new Set(document.querySelectorAll("audio"));
   if (libraryCurrentAudioElement) audios.add(libraryCurrentAudioElement);
   audios.forEach((audio) => {
+    if (keepCurrent && canKeepLibraryTrackInBackground(audio)) return;
     stopLibraryAudioIntent(audio);
     if (!audio.paused) audio.pause();
   });
@@ -94,24 +107,33 @@ function allowLibraryAudioWhenVisible() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pauseLibraryAudioInBackground();
+  if (document.hidden) pauseLibraryAudioInBackground(true);
   else allowLibraryAudioWhenVisible();
 });
-window.addEventListener("blur", pauseLibraryAudioInBackground);
-window.addEventListener("pagehide", pauseLibraryAudioInBackground);
+window.addEventListener("blur", () => pauseLibraryAudioInBackground(true));
+window.addEventListener("pagehide", () => pauseLibraryAudioInBackground());
 window.addEventListener("focus", allowLibraryAudioWhenVisible);
 window.addEventListener("pageshow", allowLibraryAudioWhenVisible);
 // En cas de retour d'une fenêtre système, un geste utilisateur réactive
 // uniquement la possibilité de lancer la lecture, jamais la lecture elle-même.
 document.addEventListener("pointerdown", allowLibraryAudioWhenVisible, true);
 document.addEventListener("keydown", allowLibraryAudioWhenVisible, true);
-// Bloque aussi une reprise depuis les contrôles média du téléphone.
+// Un autre média démarré dans la Bibliothèque prend la main sur le morceau.
 document.addEventListener("play", (event) => {
   const audio = event.target;
-  if (!canPlayLibraryAudioInForeground() && audio instanceof HTMLMediaElement) {
+  if (!canPlayLibraryAudio(audio) && audio instanceof HTMLMediaElement) {
     stopLibraryAudioIntent(audio);
     audio.pause();
+  } else if (audio instanceof HTMLMediaElement && audio !== libraryCurrentAudioElement &&
+      canKeepLibraryTrackInBackground(libraryCurrentAudioElement)) {
+    stopLibraryAudioIntent(libraryCurrentAudioElement);
+    libraryCurrentAudioElement.pause();
   }
+}, true);
+
+document.addEventListener("playing", ({ target: audio }) => {
+  if (!canKeepLibraryTrackInBackground(audio)) return;
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
 }, true);
 
 // Keep the Library player honest: never claim playback succeeded until
@@ -174,14 +196,14 @@ const libraryAudioLastRefresh = new WeakMap();
 const libraryEdgeResume = new WeakMap();
 
 async function recoverLibraryAudioFailure(audio, error) {
-  if (!audio || !canPlayLibraryAudioInForeground() || audio.dataset.sonaraStopped === "1") return;
+  if (!audio || !canPlayLibraryAudio(audio) || audio.dataset.sonaraStopped === "1") return;
   if (error?.name === "AbortError") return;
   if (libraryAudioRepairs.has(audio)) return libraryAudioRepairs.get(audio);
 
   const intent = libraryPlayIntent.get(audio);
   const stillCurrent = () => libraryCurrentAudioElement === audio &&
     libraryPlayIntent.get(audio) === intent && audio.isConnected &&
-    audio.dataset.sonaraStopped !== "1" && canPlayLibraryAudioInForeground();
+    audio.dataset.sonaraStopped !== "1" && canPlayLibraryAudio(audio);
   if (!intent || !stillCurrent()) return;
   setLibraryAudioLoading(audio, true);
   const attempt = (async () => {
@@ -320,7 +342,7 @@ for (const event of ["play", "loadedmetadata", "seeking", "timeupdate"]) {
 
 function startLibraryAudio(audio) {
   if (!audio) return;
-  if (!canPlayLibraryAudioInForeground()) {
+  if (!canPlayLibraryAudio(audio)) {
     stopLibraryAudioIntent(audio);
     audio.pause();
     return;
@@ -335,6 +357,10 @@ function startLibraryAudio(audio) {
     libraryCurrentAudioElement.pause();
   }
   if (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended)) return;
+  if (libraryParkedView && !libraryParkedView.contains(audio)) {
+    libraryParkedView.remove();
+    libraryParkedView = null;
+  }
   libraryCurrentAudioElement = audio;
   const intent = {};
   libraryPlayIntent.set(audio, intent);
@@ -348,7 +374,7 @@ function startLibraryAudio(audio) {
     const packId = String(row?.dataset?.packId || "");
     const trackId = String(row?.dataset?.trackId || "");
     const stillCurrent = () => libraryCurrentAudioElement === audio && libraryPlayIntent.get(audio) === intent &&
-      audio.dataset.sonaraStopped !== "1" && audio.isConnected && canPlayLibraryAudioInForeground();
+      audio.dataset.sonaraStopped !== "1" && audio.isConnected && canPlayLibraryAudio(audio);
     const restore = (async () => {
       try {
         const catalogue = await fetchLibraryJson(`${API_URL}/api/packs?packId=${encodeURIComponent(packId)}&sonaraLibrary=1`, {headers:{Accept:"application/json"}});
@@ -391,7 +417,8 @@ function startLibraryAudio(audio) {
     libraryPlayPending.set(audio, intent);
     Promise.resolve(result).catch(error => {
       if (libraryPlayIntent.get(audio) !== intent) return;
-      if (error?.name !== "AbortError") void recoverLibraryAudioFailure(audio, error);
+      if (error?.name === "NotAllowedError" && typeof SONARA_ENV !== "undefined" && SONARA_ENV === "local") stopLibraryAudioIntent(audio);
+      else if (error?.name !== "AbortError") void recoverLibraryAudioFailure(audio, error);
       else setLibraryAudioLoading(audio, false);
     }).finally(() => {
       if (libraryPlayPending.get(audio) === intent) libraryPlayPending.delete(audio);
@@ -407,9 +434,74 @@ let packs = [];
 const LIBRARY_REQUEST_TIMEOUT = 20000;
 
 let libraryViewSequence = 0;
+const libraryTrackPreparers = new WeakMap();
 
-function beginLibraryView() {
-    if (libraryCurrentAudioElement) {
+function parkLibraryPlayer() {
+    const audio = libraryCurrentAudioElement;
+    if (!isLibraryContinuityEnabled() ||
+        !audio?.isConnected || !audio.dataset.sonaraFullFallback) return false;
+    if (libraryParkedView?.contains(audio)) return true;
+    if (!content.contains(audio)) return false;
+    const mini = content.querySelector(".mini-player-mobile.active");
+    const grand = content.querySelector(".grand-player[data-sonara-current]");
+    if (!mini || !grand) return false;
+    const parked = document.createElement("div");
+    parked.className = "sonara-library-parked";
+    const tracks = document.createElement("div");
+    tracks.hidden = true;
+    parked.append(tracks);
+    content.after(parked);
+    libraryParkedView?.remove();
+    libraryParkedView = parked;
+    const move = (parent, child) => {
+        if (parent.moveBefore) parent.moveBefore(child, null);
+        else parent.append(child);
+    };
+    for (const row of content.querySelectorAll(".track-row, .track-row-mobile")) move(tracks, row);
+    move(parked, mini);
+    move(parked, grand);
+    grand.classList.remove("active");
+    return true;
+}
+
+async function restoreLibraryPlayer(state) {
+    if (!state || libraryCurrentAudioElement) return;
+    const previousView = libraryViewSequence;
+    const account = await getLibraryAccountDownloads();
+    if (previousView !== libraryViewSequence || libraryCurrentAudioElement) return;
+    const pack = getLibraryDownloadedPacks(account).find(item => String(item.id) === state.pack);
+    const track = getLibraryDownloadedTracks(account).find(item => String(item.packId) === state.pack && String(item.id) === state.track);
+    if (!pack && !track) return;
+    if (pack) renderDownloadedPack(state.pack);
+    else await renderTrack();
+    if (libraryCurrentAudioElement) return;
+    const preferred = window.innerWidth >= 900 ? ".track-row" : ".track-row-mobile";
+    const row = [...content.querySelectorAll(preferred)].find(item => item.dataset.packId === state.pack && item.dataset.trackId === state.track);
+    const audio = row?.querySelector("audio");
+    if (!audio?.dataset.sonaraFullFallback || !libraryTrackPreparers.has(row)) return;
+    libraryTrackPreparers.get(row)({prepareOnly:true});
+    libraryCurrentAudioElement = audio;
+    const seek = () => {
+        if (libraryCurrentAudioElement !== audio || !audio.isConnected) return;
+        const {start, end} = libraryListeningWindow(audio);
+        audio.currentTime = Math.min(Math.max(start,state.time), Math.max(start,end-0.1));
+        audio.dispatchEvent(new Event("timeupdate"));
+        if (state.playing) startLibraryAudio(audio);
+    };
+    if (audio.readyState >= 1) seek();
+    else {
+        audio.addEventListener("loadedmetadata", seek, {once:true});
+        audio.preload = "metadata";
+        audio.load();
+    }
+    if (state.destination) window.sonaraLibraryResume?.open(state.destination);
+}
+
+let libraryRefreshView;
+
+function beginLibraryView(refreshView) {
+    libraryRefreshView = refreshView;
+    if (libraryCurrentAudioElement && !parkLibraryPlayer()) {
         stopLibraryAudioIntent(libraryCurrentAudioElement);
         libraryCurrentAudioElement.pause();
         libraryCurrentAudioElement = null;
@@ -1710,7 +1802,7 @@ function mountLibraryPackCertificates(packId, packTitle, open = false, publicArt
 }
 
 function renderLibraryCertificatePack(packId, pack, goBack = renderChoiceTelechargement) {
-    beginLibraryView();
+    beginLibraryView(() => renderLibraryCertificatePack(packId, pack, goBack));
     setLibraryAmbientCover(pack);
     const title = pack?.title || pack?.name || "Pack retiré du catalogue";
     content.innerHTML = createLibraryBackButton() +
@@ -2041,8 +2133,10 @@ async function loadLibrary() {
         }
 
         packs = loadedPacks;
+        const resume = window.sonaraLibraryResume?.read();
 
         await renderLibrary();
+        if (resume) await restoreLibraryPlayer(resume).catch(() => {});
     } catch (error) {
         console.error(
             "Erreur chargement Library :",
@@ -2167,7 +2261,7 @@ startLibraryPage();
 
 async function renderLibrary() {
     const viewSequence =
-        beginLibraryView();
+        beginLibraryView(renderLibrary);
 
     renderLibraryOverviewLoading();
 
@@ -2317,7 +2411,7 @@ async function renderLibrary() {
 
 async function renderChoiceTelechargement() {
     const viewSequence =
-        beginLibraryView();
+        beginLibraryView(renderChoiceTelechargement);
 
     content.innerHTML = `
         <section
@@ -2629,7 +2723,7 @@ async function renderChoiceTelechargement() {
 
 async function renderPack() {
     const viewSequence =
-        beginLibraryView();
+        beginLibraryView(renderPack);
 
     let packsTelecharges = [];
 
@@ -2732,7 +2826,7 @@ async function renderPack() {
 };
 
 function renderDownloadedPack(packId) {
-    beginLibraryView();
+    beginLibraryView(() => renderDownloadedPack(packId));
 
     const normalizedPackId =
         String(packId || "");
@@ -3043,18 +3137,18 @@ function renderDownloadedPack(packId) {
     let currentRowMobile = null;
 
 
-    const trackRowsMobile = [...document.querySelectorAll(".track-row-mobile, .track-row")];
+    const trackRowsMobile = [...content.querySelectorAll(".track-row-mobile, .track-row")];
 
     
 
-    const miniPlayerCover = document.querySelector(".mini-player-cover");
-    const miniPlayerMobile = document.querySelector(".mini-player-mobile");
-    const miniPlayerTitle = document.querySelector(".mini-player-title");
-    const miniPlayerArtist = document.querySelector(".mini-player-artist");
-    const miniPlayerBtn = document.querySelector(".mini-player-btn");
-    const miniPlayerProgressFill = document.querySelector(".mini-player-progress-fill");
-    const grandPlayer = document.querySelector(".grand-player");
-    const grandPlayerBack = document.querySelector(".grand-player-back");
+    const miniPlayerCover = content.querySelector(".mini-player-cover");
+    const miniPlayerMobile = content.querySelector(".mini-player-mobile");
+    const miniPlayerTitle = content.querySelector(".mini-player-title");
+    const miniPlayerArtist = content.querySelector(".mini-player-artist");
+    const miniPlayerBtn = content.querySelector(".mini-player-btn");
+    const miniPlayerProgressFill = content.querySelector(".mini-player-progress-fill");
+    const grandPlayer = content.querySelector(".grand-player");
+    const grandPlayerBack = content.querySelector(".grand-player-back");
 
     window.requestAnimationFrame(
         alignLibraryMiniPlayerToContent
@@ -3149,7 +3243,7 @@ function renderDownloadedPack(packId) {
         startLibraryAudio(currentAudioMobile);
     }
 
-    function playMobileTrack(row, { restartIfEnded = true } = {}) {
+    function playMobileTrack(row, { restartIfEnded = true, prepareOnly = false } = {}) {
         const audio = row?.querySelector(".mobile-track-audio, .track-audio");
         if (!audio) return;
         if (currentAudioMobile === audio && (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended))) return;
@@ -3223,11 +3317,18 @@ function renderDownloadedPack(packId) {
         };
 
         audio.onerror = () => { void recoverLibraryAudioFailure(audio, audio.error); };
+        document.querySelectorAll(".grand-player[data-sonara-current]").forEach(node => node.removeAttribute("data-sonara-current"));
+        grandPlayer.setAttribute("data-sonara-current","");
+        if (prepareOnly) {
+            miniPlayerBtn.textContent = "▶";
+            return;
+        }
         audio.dataset.sonaraStopped = "0";
         startLibraryAudio(audio);
     }
 
 trackRowsMobile.forEach(row => {
+    libraryTrackPreparers.set(row, options => playMobileTrack(row, options));
     // Single pointer/click path: avoid touchend + synthetic click playing twice.
     row.style.touchAction = "manipulation";
     row.addEventListener("click", (event) => {
@@ -3264,18 +3365,18 @@ trackRowsMobile.forEach(row => {
 
 
 
-    const grandPlayerCurrentTime = document.querySelector(".current-time");
-    const grandPlayerTotalTime = document.querySelector(".total-time");
+    const grandPlayerCurrentTime = content.querySelector(".current-time");
+    const grandPlayerTotalTime = content.querySelector(".total-time");
 
-    const grandPlayerTitle = document.querySelector(".grand-player-title");
-    const grandPlayerArtist = document.querySelector(".grand-player-artist");
-    const grandPlayerCover = document.querySelector(".grand-player-cover");
-    const grandPlayerProgressBar = document.querySelector(".player-progress-bar");
-    const grandPlayerProgressFill = document.querySelector(".player-progress-fill");
-    const grandPlayerProgressThumb = document.querySelector(".player-progress-thumb");
-    const grandControlPlay = document.querySelector(".grand-player-play");
-    const grandControlBack = document.querySelector(".back");
-    const grandControlNext = document.querySelector(".grand-player-next");
+    const grandPlayerTitle = content.querySelector(".grand-player-title");
+    const grandPlayerArtist = content.querySelector(".grand-player-artist");
+    const grandPlayerCover = content.querySelector(".grand-player-cover");
+    const grandPlayerProgressBar = content.querySelector(".player-progress-bar");
+    const grandPlayerProgressFill = content.querySelector(".player-progress-fill");
+    const grandPlayerProgressThumb = content.querySelector(".player-progress-thumb");
+    const grandControlPlay = content.querySelector(".grand-player-play");
+    const grandControlBack = content.querySelector(".back");
+    const grandControlNext = content.querySelector(".grand-player-next");
 
 
     function updateGrandPlayerInfo(row, audio) {
@@ -3412,10 +3513,10 @@ trackRowsMobile.forEach(row => {
 
     function getCurrentTrackRows() {
     if (window.innerWidth >= 900) {
-        return Array.from(document.querySelectorAll(".track-row"));
+        return trackRowsMobile.filter(row => row.matches(".track-row"));
     }
 
-    return Array.from(document.querySelectorAll(".track-row-mobile"));
+    return trackRowsMobile.filter(row => row.matches(".track-row-mobile"));
 }
 
     grandControlPlay.addEventListener("click", (e) => {
@@ -3512,7 +3613,7 @@ trackDownloadBtns.forEach((btn) => {
 
 async function renderTrack() {
     const viewSequence =
-        beginLibraryView();
+        beginLibraryView(renderTrack);
 
     let downloadedTracks = [];
 
@@ -3755,18 +3856,18 @@ async function renderTrack() {
     let currentRowMobile = null;
  let currentGrandAudio = null;
 
-    const trackRowsMobile = [...document.querySelectorAll(".track-row-mobile, .track-row")];
+    const trackRowsMobile = [...content.querySelectorAll(".track-row-mobile, .track-row")];
 
     
 
-    const miniPlayerCover = document.querySelector(".mini-player-cover");
-    const miniPlayerMobile = document.querySelector(".mini-player-mobile");
-    const miniPlayerTitle = document.querySelector(".mini-player-title");
-    const miniPlayerArtist = document.querySelector(".mini-player-artist");
-    const miniPlayerBtn = document.querySelector(".mini-player-btn");
-    const miniPlayerProgressFill = document.querySelector(".mini-player-progress-fill");
-    const grandPlayer = document.querySelector(".grand-player");
-    const grandPlayerBack = document.querySelector(".grand-player-back");
+    const miniPlayerCover = content.querySelector(".mini-player-cover");
+    const miniPlayerMobile = content.querySelector(".mini-player-mobile");
+    const miniPlayerTitle = content.querySelector(".mini-player-title");
+    const miniPlayerArtist = content.querySelector(".mini-player-artist");
+    const miniPlayerBtn = content.querySelector(".mini-player-btn");
+    const miniPlayerProgressFill = content.querySelector(".mini-player-progress-fill");
+    const grandPlayer = content.querySelector(".grand-player");
+    const grandPlayerBack = content.querySelector(".grand-player-back");
 
     window.requestAnimationFrame(
         alignLibraryMiniPlayerToContent
@@ -3861,7 +3962,7 @@ async function renderTrack() {
         startLibraryAudio(currentAudioMobile);
     }
 
-    function playMobileTrack(row, { restartIfEnded = true } = {}) {
+    function playMobileTrack(row, { restartIfEnded = true, prepareOnly = false } = {}) {
         const audio = row?.querySelector(".mobile-track-audio, .track-audio");
         if (!audio) return;
         if (currentAudioMobile === audio && (libraryPlayPending.has(audio) || libraryAudioRepairs.has(audio) || (!audio.paused && !audio.ended))) return;
@@ -3935,11 +4036,18 @@ async function renderTrack() {
         };
 
         audio.onerror = () => { void recoverLibraryAudioFailure(audio, audio.error); };
+        document.querySelectorAll(".grand-player[data-sonara-current]").forEach(node => node.removeAttribute("data-sonara-current"));
+        grandPlayer.setAttribute("data-sonara-current","");
+        if (prepareOnly) {
+            miniPlayerBtn.textContent = "▶";
+            return;
+        }
         audio.dataset.sonaraStopped = "0";
         startLibraryAudio(audio);
     }
 
 trackRowsMobile.forEach(row => {
+    libraryTrackPreparers.set(row, options => playMobileTrack(row, options));
     // Single pointer/click path: avoid touchend + synthetic click playing twice.
     row.style.touchAction = "manipulation";
     row.addEventListener("click", (event) => {
@@ -3976,18 +4084,18 @@ trackRowsMobile.forEach(row => {
 
 
 
-    const grandPlayerCurrentTime = document.querySelector(".current-time");
-    const grandPlayerTotalTime = document.querySelector(".total-time");
+    const grandPlayerCurrentTime = content.querySelector(".current-time");
+    const grandPlayerTotalTime = content.querySelector(".total-time");
 
-    const grandPlayerTitle = document.querySelector(".grand-player-title");
-    const grandPlayerArtist = document.querySelector(".grand-player-artist");
-    const grandPlayerCover = document.querySelector(".grand-player-cover");
-    const grandPlayerProgressBar = document.querySelector(".player-progress-bar");
-    const grandPlayerProgressFill = document.querySelector(".player-progress-fill");
-    const grandPlayerProgressThumb = document.querySelector(".player-progress-thumb");
-    const grandControlPlay = document.querySelector(".grand-player-play");
-    const grandControlBack = document.querySelector(".back");
-    const grandControlNext = document.querySelector(".grand-player-next");
+    const grandPlayerTitle = content.querySelector(".grand-player-title");
+    const grandPlayerArtist = content.querySelector(".grand-player-artist");
+    const grandPlayerCover = content.querySelector(".grand-player-cover");
+    const grandPlayerProgressBar = content.querySelector(".player-progress-bar");
+    const grandPlayerProgressFill = content.querySelector(".player-progress-fill");
+    const grandPlayerProgressThumb = content.querySelector(".player-progress-thumb");
+    const grandControlPlay = content.querySelector(".grand-player-play");
+    const grandControlBack = content.querySelector(".back");
+    const grandControlNext = content.querySelector(".grand-player-next");
 
 
     function updateGrandPlayerInfo(row, audio) {
@@ -4123,10 +4231,10 @@ trackRowsMobile.forEach(row => {
 
     function getCurrentTrackRows() {
     if (window.innerWidth >= 900) {
-        return Array.from(document.querySelectorAll(".track-row"));
+        return trackRowsMobile.filter(row => row.matches(".track-row"));
     }
 
-    return Array.from(document.querySelectorAll(".track-row-mobile"));
+    return trackRowsMobile.filter(row => row.matches(".track-row-mobile"));
 }
 
     grandControlPlay.addEventListener("click", (e) => {
@@ -4329,3 +4437,18 @@ function initializeLibraryNavigation() {
     lucide.createIcons();
   }
 }
+
+window.sonaraMountLibraryContinuity?.({
+  current: () => libraryCurrentAudioElement,
+  eligible: canKeepLibraryTrackInBackground,
+  async refresh() {
+    const view = libraryRefreshView || renderLibrary;
+    const sequence = libraryViewSequence;
+    const latest = await fetchLibraryJson(`${API_URL}/api/packs?sonaraLibrary=1`, {headers:{Accept:"application/json"}});
+    if (sequence !== libraryViewSequence) return;
+    if (!Array.isArray(latest)) throw new Error("Catalogue indisponible");
+    packs = latest;
+    await view();
+  },
+  pause(audio) { stopLibraryAudioIntent(audio); audio.pause(); },
+});

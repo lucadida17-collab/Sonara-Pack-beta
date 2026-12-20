@@ -8,7 +8,13 @@ const vm = require("node:vm");
 const ROOT = path.resolve(__dirname, "../../..");
 const LIBRARIES = ["app/js/catalog/library.js", "app/js/user/library/index.js"];
 
-function setupLibrary(relativePath, fetchStub) {
+function setupLibrary(relativePath, fetchStub, environment, enabled = true) {
+  const docListeners = new Map();
+  const windowListeners = new Map();
+  class Media {}
+  class Audio extends Media {}
+  const register = (map, name, fn) => map.set(name, [...(map.get(name) || []), fn]);
+  const dispatch = (map, name, event) => { for (const fn of map.get(name) || []) fn(event); };
   const content = fs.readFileSync(path.join(ROOT, relativePath), "utf8");
   const begin = content.indexOf("let libraryAudioInForeground");
   const end = content.indexOf("let packs = [];", begin);
@@ -19,8 +25,11 @@ function setupLibrary(relativePath, fetchStub) {
     fetch: fetchStub,
     API_URL: "https://api.example.test",
     getFilePath: (src) => `https://api.example.test${src}`,
-    document: { hidden: false, addEventListener() {}, querySelectorAll() { return []; } },
-    window: { addEventListener() {} },
+    SONARA_ENV: environment,
+    HTMLMediaElement: Media,
+    HTMLAudioElement: Audio,
+    document: { hidden: false, addEventListener(name, fn) { register(docListeners, name, fn); }, querySelectorAll() { return []; } },
+    window: { SonaraCommercial: { getState: () => ({ confirmedByApi: true, environment, libraryContinuityEnabled: enabled }) }, addEventListener(name, fn) { register(windowListeners, name, fn); } },
     console: { warn(...args) { diagnostics.push(args); } },
     alerts,
     WeakMap,
@@ -38,14 +47,17 @@ function setupLibrary(relativePath, fetchStub) {
     currentTime: 0,
     error: { code: 4 },
     getAttribute(key) { return key === "src" ? this.src : null; },
+    hasAttribute(key) { return key === "src"; },
+    pause() { this.paused = true; },
     closest() { return row; },
     loadCount: 0,
     playCount: 0,
     load() { this.loadCount++; },
     play() { this.playCount++; return Promise.resolve(); }
   };
+  Object.setPrototypeOf(audio, Media.prototype);
   context.testRecovery.activate(audio);
-  return { ...context.testRecovery, audio, diagnostics, alerts, content };
+  return { ...context.testRecovery, audio, diagnostics, alerts, content, fireDocument: (name, event) => dispatch(docListeners, name, event), fireWindow: (name, event) => dispatch(windowListeners, name, event), document: context.document, Media };
 }
 
 for (const file of LIBRARIES) {
@@ -131,5 +143,27 @@ for (const file of LIBRARIES) {
     await library.recoverLibraryAudioFailure(library.audio, new Error("expired"));
     assert.equal(library.audio.playCount, 0);
     assert.equal(library.audio.currentTime, 2);
+  });
+}
+
+for (const file of LIBRARIES) {
+  for (const [environment, full, continues, enabled] of [["local", true, true], ["local", false, false], ["main", true, false], ["test", true, true], ["local", true, false, false]]) {
+    test(file + ": background " + environment + " / full " + full + " / phase " + enabled, () => {
+      const library = setupLibrary(file, async () => { throw new Error("unused"); }, environment, enabled);
+      library.audio.paused = false;
+      if (full) library.audio.dataset.sonaraFullFallback = library.audio.src;
+      library.document.hidden = true;
+      library.fireDocument("visibilitychange");
+      assert.equal(library.audio.paused, !continues);
+      library.fireWindow("pagehide");
+      assert.equal(library.audio.paused, true);
+    });
+  }
+  test(file + ": another playing medium takes over in the library", () => {
+    const library = setupLibrary(file, async () => { throw new Error("unused"); }, "local");
+    library.audio.paused = false;
+    library.audio.dataset.sonaraFullFallback = library.audio.src;
+    library.fireDocument("play", { target: new library.Media() });
+    assert.equal(library.audio.paused, true);
   });
 }

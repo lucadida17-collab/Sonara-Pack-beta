@@ -23,6 +23,8 @@ const cors = require("cors");
 const fs = require("fs");
 const multer = require("multer");
 const path = require("path");
+const { networkInterfaces } = require("node:os");
+const { allowLocalBetaOrigin } = require("./backend/features/growth/beta-demo");
 const crypto = require("crypto");
 const { registerSonaraSyncEngine } = require("./sync-engine");
 const {
@@ -320,17 +322,12 @@ function resolveFrontUrl(req) {
   return frontUrl;
 }
 
-app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error("Origine non autorisée par Sonara."));
-    },
-    credentials: true,
-  }),
-);
+app.use(cors((req, callback) => {
+  const origin = req.get("origin");
+  if (!origin || allowedOrigins.includes(origin)) return callback(null, { origin:true, credentials:true });
+  if (allowLocalBetaOrigin(req.method, req.path, origin, networkInterfaces())) return callback(null, { origin:true, credentials:false });
+  return callback(new Error("Origine non autorisée par Sonara."));
+}));
 app.get("/api/commercial-mode", (_req, res) => {
   res.status(200).json(commercialPolicy.publicState());
 });
