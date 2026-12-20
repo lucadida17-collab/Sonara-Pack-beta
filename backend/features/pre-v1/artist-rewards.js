@@ -6,9 +6,10 @@ const ARTIST_REWARD_IDS = Object.freeze({
   PRE_V1_SENIORITY: "PRE_V1_SENIORITY"
 });
 
-const PRE_V1_SENIORITY_BADGE_IMAGE = "/app/assets/badges/pre-v1-seniority.png";
+const PRE_V1_SENIORITY_BADGE_IMAGE = "/app/assets/badges/pionnier-sonara.svg";
 
 const LEGACY_BADGE_IMAGE_PATHS = new Set([
+  "/app/assets/badges/pre-v1-seniority.png",
   "/app/assets/badges/pre-v1-seniority.jpeg",
   "/app/assets/badges/pre-v1-seniority.jpg",
   "/assets/image/badge-anciennete-pre-v1.png"
@@ -18,8 +19,8 @@ const ARTIST_REWARD_DEFINITIONS = Object.freeze({
   [ARTIST_REWARD_IDS.PRE_V1_SENIORITY]: Object.freeze({
     id: ARTIST_REWARD_IDS.PRE_V1_SENIORITY,
     type: "BADGE_AND_TITLE",
-    title: "Ancienneté Pre-V1",
-    badgeLabel: "Ancienneté Pre-V1",
+    title: "Pionnier Sonara",
+    badgeLabel: "Pionnier Sonara",
     badgeImage: PRE_V1_SENIORITY_BADGE_IMAGE,
     permanent: true
   })
@@ -42,8 +43,8 @@ function normalizeArtistRewardRecord(rewardId, record = {}) {
     if (!rawBadgeImage || LEGACY_BADGE_IMAGE_PATHS.has(rawBadgeImage)) {
       normalized.badgeImage = PRE_V1_SENIORITY_BADGE_IMAGE;
     }
-    if (!normalized.badgeLabel) normalized.badgeLabel = definition.badgeLabel || null;
-    if (!normalized.title) normalized.title = definition.title || null;
+    normalized.badgeLabel = definition.badgeLabel;
+    normalized.title = definition.title;
     if (!normalized.type) normalized.type = definition.type || null;
     if (normalized.permanent == null) normalized.permanent = Boolean(definition.permanent);
   }
@@ -97,6 +98,25 @@ function hasArtistReward(account = {}, rewardId) {
   return Boolean(record?.granted);
 }
 
+function getPioneerBadge(account = {}, now = Date.now()) {
+  const role = String(account?.role || "").toLowerCase();
+  const status = String(account?.status || "").toLowerCase();
+  if (!["user", "artist", "both"].includes(role) || status !== "approved") return null;
+
+  const id = ARTIST_REWARD_IDS.PRE_V1_SENIORITY;
+  const previous = account.artistRewards?.[id];
+  const created = Date.parse(account.createdAt);
+  const knownDate = Number.isFinite(created) && created <= Number(now);
+  const preV1Signup = account.registrationEra === "PRE_V1" ||
+    (!account.registrationEra && knownDate && created < PRE_V1_ACTIVITY_CONFIG.endTimestamp);
+  if (!previous?.granted && !(knownDate && preV1Signup)) return null;
+
+  return {
+    ...ARTIST_REWARD_DEFINITIONS[id],
+    grantedAt: previous?.grantedAt || (knownDate ? new Date(created).toISOString() : null)
+  };
+}
+
 function getPublicArtistRewards(account = {}) {
   const store = ensureArtistRewards(account);
   for (const [rewardId, rewardRecord] of Object.entries(store)) {
@@ -105,7 +125,7 @@ function getPublicArtistRewards(account = {}) {
       store[rewardId] = normalizedRecord;
     }
   }
-  return Object.values(store)
+  const rewards = Object.values(store)
     .filter((record) => record && record.granted)
     .map((record) => {
       const definition = ARTIST_REWARD_DEFINITIONS[record.id] || {};
@@ -119,6 +139,9 @@ function getPublicArtistRewards(account = {}) {
         grantedAt: record.grantedAt || null
       };
     });
+  const pioneer = getPioneerBadge(account);
+  if (pioneer && !rewards.some((reward) => reward.id === pioneer.id)) rewards.unshift(pioneer);
+  return rewards;
 }
 
 module.exports = {
@@ -129,5 +152,6 @@ module.exports = {
   maybeGrantPreV1SeniorityReward,
   hasArtistReward,
   getPublicArtistRewards,
+  getPioneerBadge,
   normalizeArtistRewardRecord
 };

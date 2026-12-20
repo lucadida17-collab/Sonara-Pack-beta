@@ -251,18 +251,18 @@ function artistPrimaryReward(profile = {}) {
   return rewards.find((reward) => reward?.type === "BADGE_AND_TITLE") || null;
 }
 
-function renderArtistRewardBadge(profile = {}) {
+function renderArtistRewardBadge(profile = {}, decorative = false) {
   const reward = artistPrimaryReward(profile);
   if (!reward?.badgeImage) return "";
   const src = artistFilePath(reward.badgeImage);
   if (!src) return "";
-  return `<img class="artist-public-reward-badge" src="${artistEscape(src)}" alt="${artistEscape(reward.badgeLabel || reward.title || "Badge artiste")}" title="${artistEscape(reward.title || "")}">`;
+  return `<img class="artist-public-reward-badge" src="${artistEscape(src)}" alt="${decorative ? "" : artistEscape(reward.badgeLabel || reward.title || "Badge artiste")}"${decorative ? "" : ` title="${artistEscape(reward.title || "")}"`}>`;
 }
 
 function renderArtistRewardTitle(profile = {}) {
   const reward = artistPrimaryReward(profile);
   if (!reward?.title) return "";
-  return `<p class="artist-public-reward-title"><span>${artistEscape(/pre.?v1/i.test(reward.title) ? "Pre-V1" : reward.title)}</span></p>`;
+  return `<p class="artist-public-reward-title sonara-pioneer-badge">${renderArtistRewardBadge(profile, true)}<span>${artistEscape(reward.title)}</span></p>`;
 }
 
 function renderArtistPhoto(profile) {
@@ -285,13 +285,12 @@ function renderArtistMiniAvatar(profile = {}) {
   );
 
   return `
-    <span class="artist-public-mini-avatar${artistPrimaryReward(profile)?.badgeImage ? " has-pre-v1-certification" : ""}" aria-hidden="true">
+    <span class="artist-public-mini-avatar" aria-hidden="true">
       <span>${artistEscape(artistInitials(profile.name))}</span>
       ${image
         ? `<img src="${artistEscape(image)}" alt="" loading="lazy">`
         : ""
       }
-      ${artistPrimaryReward(profile)?.badgeImage ? `<span class="artist-public-avatar-certification" title="Certification Pre-V1" aria-label="Certification Pre-V1">${renderArtistRewardBadge(profile)}</span>` : ""}
     </span>
   `;
 }
@@ -395,8 +394,8 @@ function renderPackCard(pack = {}) {
           <span>${artistEscape(artistInitials(profile.name))}</span>
           ${avatar ? `<img src="${artistEscape(avatar)}" alt="" loading="lazy">` : ""}
         </span>
-        ${renderArtistRewardBadge(profile)}
         <span class="artist-pack-artist" data-user-content>${artistEscape(profile.name)}</span>
+        ${renderArtistRewardBadge(profile)}
       </div>
     </a>
   `;

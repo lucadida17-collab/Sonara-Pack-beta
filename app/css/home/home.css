@@ -1038,7 +1038,11 @@ body.home .home-distribution-section .categorie-header h2 {
 }
 
 
-body.home .home-artist-reward-badge{width:18px;height:18px;object-fit:contain;flex:0 0 auto;margin-left:5px;}
+body.home .home-artist-reward-badge{width:22px;height:22px;object-fit:contain;flex:0 0 auto;margin-inline-start:5px;filter:drop-shadow(0 1px 3px #0009);}
+body.home .home-artist-spotlight-copy > .home-artist-reward-badge {
+  justify-self: center;
+  margin: 5px 0 0;
+}
 
 
 /* ==========================================================

@@ -1769,8 +1769,8 @@ function renderResourcePack() {
           <h1 class="title">${escapePackLicenseHtml(packData.title || "Pack Sonara")}</h1>
           <div class="artist-info">
             <img src="${getFilePath(packData.artistProfile?.avatar || packData.artistProfile?.imageArtist || packData.artistProfile?.imageProfile || packData.imageProfile)}" class="artist-image" alt="">
-            ${packArtistRewardBadgeMarkup(packData.artistProfile)}
             <p class="artist">${escapePackLicenseHtml(packData.artistProfile?.name || packData.artist || "Artiste Sonara")}</p>
+            ${packArtistRewardBadgeMarkup(packData.artistProfile)}
             <button class="btn-acheter">${escapePackLicenseHtml(packActionLabel || "Voir le prix")}</button>
           </div>
           <button class="pack-share-button pack-share-button-mobile" type="button" aria-label="Partager" title="Partager">
@@ -1973,8 +1973,9 @@ function renderPack() {
                 packData.artistProfile?.imageProfile ||
                 packData.imageProfile
               )}" class="artist-image">
-              ${packArtistRewardBadgeMarkup(packData.artistProfile)}`}
+              `}
           <p class="artist">${packData.isAutoPlaylist ? "Playlist faite par Sonara" : (packData.artistProfile?.name || packData.artist)}</p>
+          ${packData.isAutoPlaylist ? "" : packArtistRewardBadgeMarkup(packData.artistProfile)}
           ${mobileFullPurchase ? "" : `<button class="btn-acheter">${packActionLabel}</button>`}
         </div>
         ${mobileFullPurchase ? `

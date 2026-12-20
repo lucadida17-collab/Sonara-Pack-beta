@@ -84,6 +84,7 @@ const rawProfileImage = profile.imageProfile || "";
         </div>
 
         <h1 class="profile-username">${pseudo}</h1>
+        ${window.SonaraPioneer?.render(profile) || ""}
 
         <button
           type="button"

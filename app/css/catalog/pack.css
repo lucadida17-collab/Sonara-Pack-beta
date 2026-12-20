@@ -4817,3 +4817,10 @@ body.pack-page > .desktop-shell {
     outline-offset: 3px;
   }
 }
+
+body.pack-page .pack-artist-reward-badge {
+  width: 23px;
+  height: 23px;
+  flex: 0 0 23px;
+  filter: drop-shadow(0 1px 3px #0009);
+}

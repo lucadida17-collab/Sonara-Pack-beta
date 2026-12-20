@@ -73,6 +73,7 @@ function renderArtistProfile() {
 
         <p class="artist-profile-label">SONARA CREATOR</p>
         <h1>${safeText(pseudo)}</h1>
+        ${window.SonaraPioneer?.render(profile) || ""}
 
         ${biography
           ? `<p class="artist-profile-biography">${safeText(biography)}</p>`

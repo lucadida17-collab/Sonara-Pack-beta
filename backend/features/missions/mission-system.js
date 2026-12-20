@@ -119,7 +119,7 @@ function createPreV1ManualMissions(activity = {}) {
       reward: {
         defined: true,
         type: "BADGE_AND_TITLE",
-        label: "Badge + titre Ancienneté Pre-V1",
+        label: "Pionnier Sonara",
         value: null,
         duration: null
       }

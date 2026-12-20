@@ -1,0 +1,35 @@
+.sonara-pioneer-badge {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  align-self: center;
+  gap: 7px;
+  padding: 3px 11px 3px 5px;
+  border: 1px solid #d6aa5d80;
+  border-radius: 999px;
+  background: #261e14;
+  color: #ffe4ab;
+  font-size: .81rem;
+  font-weight: 680;
+  line-height: 1.25;
+}
+.sonara-pioneer-badge[hidden] { display: none; }
+.sonara-pioneer-badge img { flex: 0 0 24px; object-fit: contain; }
+.artist-profile-body .sonara-pioneer-badge { margin-block: 4px 8px; }
+
+/* Use the same profile emblem on private and public profiles. */
+.sonara-pioneer-badge {
+  background: #111d30;
+  border-color: #b88e4c;
+  box-shadow: inset 0 1px 0 #ffe2a01f;
+}
+.artist-public-reward-title.sonara-pioneer-badge {
+  margin-block: 8px 0;
+  opacity: 1;
+}
+.artist-public-reward-title.sonara-pioneer-badge .artist-public-reward-badge {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+}

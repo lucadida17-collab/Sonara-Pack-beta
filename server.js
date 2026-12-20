@@ -127,6 +127,7 @@ const {
   grantArtistRewardOnce,
   hasArtistReward,
   getPublicArtistRewards,
+  getPioneerBadge,
 } = require("./backend/features/pre-v1/artist-rewards");
 const commercialPolicy = createCommercialPolicy({
   environment: "main",
@@ -2045,7 +2046,7 @@ function sanitizeAccount(account, rootUserId) {
     id: account?.id || account?.accountId,
     accountId: account?.accountId || account?.id,
   };
-  return sanitizeAccountSecrets(normalized, rootUserId);
+  return { ...sanitizeAccountSecrets(normalized, rootUserId), pioneerBadge: getPioneerBadge(account) };
 }
 
 async function findRootAndAccountById(id) {
@@ -2591,6 +2592,7 @@ app.post("/api/register", upload.any(), async (req, res) => {
       mail: normalizedMail,
 
       password: hashPassword(profile.password),
+      registrationEra: commercialPolicy.mode,
 
       phone: profile.phone?.trim() || "",
 
@@ -2824,6 +2826,7 @@ app.post("/api/accounts", upload.any(), async (req, res) => {
       mail: normalizedMail,
 
       password: hashPassword(profile.password),
+      registrationEra: commercialPolicy.mode,
 
       phone: profile.phone?.trim() || "",
 
