@@ -578,13 +578,27 @@ function renderMyPacksStructure() {
     </section>
 
     <div class="my-pack-loaded-content">
+    <div class="my-pack-top-actions">
+      <button class="my-pack-back" type="button">Retourner au dashboard</button>
+      <section class="my-pack-toolbar">
+        <button type="button" class="my-pack-selection-toggle" aria-expanded="false">
+          <i data-lucide="list-checks"></i>
+          Sélectionner
+        </button>
+        <div class="my-pack-selection-menu" hidden>
+          <button type="button" class="my-pack-select-all">
+            <i data-lucide="check-check"></i>Tout sélectionner
+          </button>
+          <button type="button" data-action="delete" class="danger"><i data-lucide="trash-2"></i>Supprimer</button>
+        </div>
+      </section>
+    </div>
+
     <section class="my-pack-header">
       <p class="my-pack-label">SONARA CREATOR</p>
       <h1>Mes packs</h1>
       <p class="my-pack-subtitle">Gérez vos créations, leurs statuts, leurs ventes et leurs revenus.</p>
     </section>
-
-    <button class="my-pack-back" type="button">Retourner au dashboard</button>
 
     <section class="my-pack-stats" aria-live="polite">
       <article><span>Packs créés</span><strong data-my-pack-stat="packs">—</strong></article>
@@ -592,19 +606,6 @@ function renderMyPacksStructure() {
       <article><span>Utilisateurs</span><strong data-my-pack-stat="users">—</strong><small>Audience unique générée</small></article>
       <article><span>Ventes</span><strong data-my-pack-stat="sales">V1</strong><small data-my-pack-stat-note="sales">Commercial Mode inactif</small></article>
       <article><span>Revenus Stripe</span><strong data-my-pack-stat="revenue">V1</strong><small data-my-pack-stat-note="revenue">Prêt pour le lancement commercial</small></article>
-    </section>
-
-    <section class="my-pack-toolbar">
-      <button type="button" class="my-pack-selection-toggle" aria-expanded="false">
-        <i data-lucide="list-checks"></i>
-        Sélectionner
-      </button>
-      <div class="my-pack-selection-menu" hidden>
-        <button type="button" class="my-pack-select-all">
-          <i data-lucide="check-check"></i>Tout sélectionner
-        </button>
-        <button type="button" data-action="delete" class="danger"><i data-lucide="trash-2"></i>Supprimer</button>
-      </div>
     </section>
 
     <section class="my-pack-list">

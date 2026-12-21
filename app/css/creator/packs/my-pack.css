@@ -1373,3 +1373,58 @@ a.sonara-pack-book-card,
   .my-pack-cover img, .my-pack-cover .sonara-book-cover { max-height: 248px; }
   .my-pack-title-row h2 { font-size: 1.38rem; }
 }
+
+
+/* Sur téléphone, les deux actions occupent leur propre colonne. */
+@media (width < 600px) {
+  .create-pack {
+    padding-top: max(14px, env(safe-area-inset-top));
+    padding-inline: 12px;
+  }
+
+  .my-pack-top-actions {
+    position: relative;
+    z-index: 90;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .my-pack-top-actions .my-pack-back,
+  .my-pack-top-actions .my-pack-toolbar {
+    position: static;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .my-pack-top-actions .my-pack-toolbar {
+    position: relative;
+    inset: auto;
+    justify-content: center;
+    align-items: stretch;
+  }
+
+  .my-pack-top-actions .my-pack-back,
+  .my-pack-top-actions .my-pack-selection-toggle {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    height: 100%;
+    padding: 8px;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .my-pack-top-actions .my-pack-selection-toggle {
+    gap: 6px;
+  }
+
+  .my-pack-selection-toggle svg {
+    flex-shrink: 0;
+  }
+}
