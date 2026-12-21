@@ -1729,3 +1729,18 @@ body.creator-dashboard-body:not(.creator-shop-mode) .has-creator-published-cover
 ) {
   color: #e2edf8;
 }
+
+
+/* Sur mobile, le fond commence après le header et couvre le reste de l’écran. */
+@media (width < 900px) {
+  body.creator-dashboard-body:not(.creator-shop-mode) .desktop-workspace,
+  body.creator-dashboard-body:not(.creator-shop-mode) .app-layout,
+  body.creator-dashboard-body:not(.creator-shop-mode) .main-content {
+    display: flex;
+    flex-direction: column;
+  }
+
+  body.creator-dashboard-body:not(.creator-shop-mode) :is(.app-layout, .main-content, .scroll-zone) {
+    flex: 1 0 auto;
+  }
+}
