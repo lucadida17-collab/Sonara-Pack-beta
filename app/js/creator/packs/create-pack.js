@@ -756,7 +756,7 @@ function renderIdentity() {
           </select>
           <button type="button" class="create-usage-open" aria-expanded="false"><i data-lucide="compass"></i><strong data-usage-label>${creatorPackUsages[packData.identity.creatorUsage] || "Choisir une situation"}</strong><i data-lucide="chevron-down"></i></button>
           <div class="creator-explorer-grid create-usage-cards" hidden>${Object.entries(creatorPackUsages).map(([id,label],i)=>`<button type="button" class="creator-explorer-card tone-${["cinema","vlog","documentary","urban","podcast","gaming","intro"][i]}" data-create-usage="${id}" aria-pressed="${String(packData.identity.creatorUsage===id)}"><img class="creator-explorer-category-art" src="/assets/image/explorer/${["cinema","vlog","documentary","urban","podcast","gaming","intro"][i]}.jpg" alt=""><strong>${escapeHtml(label)}</strong></button>`).join("")}</div>
-          <small class="field-hint" id="creator-pack-usage-hint">Cette situation détermine où le pack apparaîtra dans Explorer après validation.</small>
+          <small class="field-hint" id="creator-pack-usage-hint">Cette situation classe le pack entier dans Explorer après validation. Toutes ses tracks restent réunies.</small>
           <small class="field-error" id="creator-pack-usage-error" data-error="identity-usage"></small>
         </div>` : ""}
       </div>

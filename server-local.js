@@ -4233,11 +4233,12 @@ app.patch("/api/creator/packs/:id/situation", (req, res) => {
     if (!pack || !creatorPackBelongsTo(pack,accountId) || isPackHiddenByModeration(pack) || pack.rejectionForfeitedAt)
       return res.status(404).json({success:false,message:"Pack introuvable."});
     if (!isAudioCreatorCandidate(pack)) return res.status(422).json({success:false,message:"Cette situation est réservée aux packs musicaux."});
-    const issue = creatorPackPolicy.setTrackSituation(pack, req.body?.trackId, req.body?.creator_usage, req.body?.creator_attestation === true);
-    if (issue) return res.status(issue.code === "TRACK_NOT_FOUND" ? 404 : 422).json({success:false,...issue});
+    if (req.body?.trackId != null) return res.status(422).json({success:false,code:"PACK_SITUATION_ONLY",message:"Actualise la page : la situation concerne le pack entier."});
+    const issue = creatorPackPolicy.setPackSituation(pack, req.body?.creator_usage, req.body?.creator_attestation === true);
+    if (issue) return res.status(422).json({success:false,...issue});
     pack.updatedAt = new Date().toISOString();
     writeJsonArray(packsPath,packs);
-    return res.json({success:true,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
+    return res.json({success:true,creator_usage:pack.creator_usage,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
   } catch(error) {
     return res.status(500).json({success:false,message:"Impossible de modifier la situation."});
   }

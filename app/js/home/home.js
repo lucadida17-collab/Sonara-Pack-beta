@@ -555,7 +555,7 @@ async function loadHome() {
   if (creatorUsages) {
     homeSections = Object.entries(creatorUsages).map(([id, title]) => ({
       id: `usage:${id}`, kind: "discovery", title,
-      items: packs.filter(pack => (pack.creator_usages || [pack.creator_usage]).includes(id)),
+      items: packs.filter(pack => pack.creator_usage === id),
     })).filter(section => section.items.length);
   } else {
     homeSections = applySingleAndPlaylistPresentation(homeSections, packs, autoPlaylistPayload);

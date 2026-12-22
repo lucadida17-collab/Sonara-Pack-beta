@@ -34,7 +34,7 @@ function localRoute(first, next, vars) {
   assert.ok(start >= 0 && end > start);
   let fn;
   vm.runInNewContext(serverSource.slice(start, end), {
-    app: { get: (_url, cb) => { fn = cb; }, post: (_url, cb) => { fn = cb; } },
+    app: { get: (_url, cb) => { fn = cb; }, post: (_url, cb) => { fn = cb; }, patch: (_url, cb) => { fn = cb; } },
     creatorPackPolicy: creatorPolicy,
     console,
     ...vars,
@@ -100,16 +100,35 @@ test("le signalement de format est un ticket support relié au pack, pas un liti
 });
 
 
-test("situations indépendantes des pistes et compatibilité des anciens packs",()=>{
+
+test("une seule situation globale malgré des métadonnées historiques par track",()=>{
   const P=require("./creator-pack-policy");
-  const pack={title:"Eternal",creator_usage:"cinematic_emotion",creator_attestation:true,pack_destination:P.CREATOR,status:"approved",tracks:[{id:"1"},{id:"2"}]};
+  const pack={title:"Eternal",creator_usage:"cinematic_emotion",creator_attestation:true,pack_destination:P.CREATOR,status:"approved",tracks:[{id:"1",creator_usage:"gaming_tech"},{id:"2",creator_usage:"podcast_chill"}]};
+  const tracks=JSON.stringify(pack.tracks);
   assert.deepEqual(P.catalogueUsageIds(pack),["cinematic_emotion"]);
-  assert.equal(P.setTrackSituation(pack,"1","gaming_tech",true),null);
-  assert.deepEqual(P.catalogueUsageIds(pack),["gaming_tech","cinematic_emotion"]);
-  assert.equal(P.setTrackSituation(pack,"2","gaming_tech",true),null);
+  assert.equal(P.setPackSituation(pack,"gaming_tech",true),null);
   assert.deepEqual(P.catalogueUsageIds(pack),["gaming_tech"]);
-  assert.equal(P.setTrackSituation(pack,"bad","cinematic_emotion",true).code,"TRACK_NOT_FOUND");
-  assert.equal(P.setTrackSituation(pack,"2","wrong",true).code,"PACK_CREATOR_USAGE_INVALID");
-  assert.equal(P.setTrackSituation(pack,"2","podcast_chill",false).code,"PACK_CREATOR_ATTESTATION_REQUIRED");
+  assert.equal(JSON.stringify(pack.tracks),tracks);
+  assert.equal(P.setPackSituation(pack,"wrong",true).code,"PACK_CREATOR_USAGE_INVALID");
+  assert.equal(P.setPackSituation(pack,"podcast_chill",false).code,"PACK_CREATOR_ATTESTATION_REQUIRED");
   assert.deepEqual(P.catalogueUsageIds(pack),["gaming_tech"]);
+  assert.deepEqual(P.catalogueUsageIds({tracks:pack.tracks}),[]);
+  assert.equal(P.setPackSituation({...pack,pack_destination:P.ARTIST_BEAT},"gaming_tech",true).code,"PACK_DESTINATION_UNAVAILABLE");
+});
+
+test("PATCH local classe exclusivement le pack et refuse les anciens clients par track",async()=>{
+  const candidate={...pack,id:"p1",tracks:[{id:"t1",creator_usage:"podcast_chill"},{id:"t2"}]};
+  let saves=0;
+  const route=localRoute('app.patch("/api/creator/packs/:id/situation",','app.patch("/api/creator/packs/:id/license-duration",',{
+    packsPath:"fixture",readJsonArray:()=>[candidate],writeJsonArray:()=>saves++,
+    creatorPackBelongsTo:(_pack,id)=>id==="artist",isPackHiddenByModeration:()=>false,isAudioCreatorCandidate:()=>true
+  });
+  const request={params:{id:"p1"},sonaraIdentity:{accountId:"artist"},body:{accountId:"artist",creator_usage:"gaming_tech",creator_attestation:true}};
+  assert.equal((await route({...request,sonaraIdentity:{accountId:"other"}})).code,403);
+  assert.equal((await route({...request,body:{...request.body,trackId:"t1"}})).code,422);
+  assert.equal(saves,0);
+  assert.equal((await route(request)).body.creator_usage,"gaming_tech");
+  assert.equal(candidate.creator_usage,"gaming_tech");
+  assert.equal(candidate.tracks[0].creator_usage,"podcast_chill");
+  assert.equal(saves,1);
 });

@@ -106,7 +106,7 @@
     catalogue=Array.isArray(data.packs)?data.packs.filter(p=>p && typeof p.id==="string" && Array.isArray(p.tracks)):[];
     try{
       const discovery=await fetch(origin+"/api/packs?surface=creator_explorer",{credentials:"omit",cache:"no-store"});
-      if(discovery.ok){const data=await discovery.json();classification=new Map((data.packs||[]).filter(p=>usages.some(u=>u[0]===p.creator_usage)).map(p=>[p.id,p.creator_usages || [p.creator_usage]]));}
+      if(discovery.ok){const data=await discovery.json();classification=new Map((data.packs||[]).filter(p=>usages.some(u=>u[0]===p.creator_usage)).map(p=>[p.id,[p.creator_usage]]));}
     }catch{}
     status.textContent=catalogue.length?"":"Aucun pack disponible pour le moment.";
     renderCards(home,catalogue);

@@ -46,22 +46,16 @@ function isCreatorCataloguePack(pack) {
 }
 
 function catalogueUsageIds(pack) {
-  const base = pack?.creator_usage;
-  const tracks = Array.isArray(pack?.tracks) ? pack.tracks : [];
-  return [...new Set((tracks.length ? tracks.map(track => validUsage(track.creator_usage) ? track.creator_usage : base) : [base]).filter(validUsage))];
+  return validUsage(pack?.creator_usage) ? [pack.creator_usage] : [];
 }
-function setTrackSituation(pack, trackId, usage, attestation) {
+function setPackSituation(pack, usage, attestation) {
   if (!validUsage(usage)) return { code:"PACK_CREATOR_USAGE_INVALID", message:"Choisis une situation valide." };
-  const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
-  const track = tracks.find(t => String(t.id) === String(trackId));
-  if (!track) return { code:"TRACK_NOT_FOUND", message:"Morceau introuvable." };
-  const candidate = {...pack, creator_usage: validUsage(pack.creator_usage) ? pack.creator_usage : usage, creator_attestation: attestation === true};
+  const candidate = {...pack, creator_usage: usage, creator_attestation: attestation === true};
   const issue = publicationIssue(candidate);
   if (issue) return issue;
-  pack.creator_usage = candidate.creator_usage;
+  pack.creator_usage = usage;
   pack.creator_attestation = true;
   pack.pack_destination = CREATOR;
-  track.creator_usage = usage;
   return null;
 }
-module.exports = { USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, setTrackSituation };
+module.exports = { USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, setPackSituation };

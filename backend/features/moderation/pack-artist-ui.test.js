@@ -4,7 +4,10 @@ const fs=require("node:fs");
 test("Situation autonome, cartes images et vrai lecteur sans contrôles natifs",()=>{
  const js=fs.readFileSync("app/js/creator/packs/manage-pack.js","utf8");
  assert.match(js,/data-manage-panel="situation"/);
- assert.match(js,/data-situation-track/);
+ assert.doesNotMatch(js,/data-situation-track/);
+ assert.match(js,/Situation du pack/);
+ assert.match(js,/data-situation-choice/);
+ assert.doesNotMatch(js,/trackId:chosenTrack/);
  assert.match(js,/assets\/image\/explorer/);
  assert.match(js,/data-preview-progress/);
  assert.match(js,/data-preview-audio hidden/);

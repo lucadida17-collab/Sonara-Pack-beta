@@ -97,8 +97,7 @@ function manageEditTrackMarkup(pack,track,index) {
 }
 
 function manageSituationMarkup(pack) {
-  const tracks=pack.tracks || [];
-  return '<section class="manage-preview-settings manage-situation" data-manage-panel-content="situation" hidden><header><p class="manage-pack-eyebrow">EXPLORER · VERSION BÊTA</p><h2>Situation du morceau</h2><p>Choisissez un titre, puis la situation qui lui correspond le mieux.</p></header><div class="manage-situation-tracks">'+tracks.map((t,i)=>'<button type="button" class="manage-sonara-track" data-situation-track="'+managePackEscape(t.id)+'" aria-pressed="false">'+manageTrackIdentity(pack,t,i)+'<i data-lucide="chevron-right"></i></button>').join("")+'</div><div class="manage-situation-picker" hidden><button type="button" class="creator-explorer-back" data-situation-back><i data-lucide="chevron-left"></i>Retour aux morceaux</button><div class="manage-sonara-track manage-selected-track" data-situation-selected></div><h3 data-situation-title></h3><div class="creator-explorer-grid">'+SONARA_MANAGE_USAGES.map(([id,label,art])=>'<button type="button" class="creator-explorer-card tone-'+art+'" data-situation-choice="'+id+'" aria-pressed="false"><img class="creator-explorer-category-art" src="/assets/image/explorer/'+art+'.jpg" alt=""><strong>'+managePackEscape(label)+'</strong><span>Choisir cette situation</span></button>').join("")+'</div><label class="manage-situation-attestation"><input type="checkbox" data-situation-attest '+(pack.creator_attestation===true?"checked":"")+'> Je certifie que ce pack est conçu pour la création de contenu et sans tag vocal de producteur.</label><button type="button" class="manage-edit-submit" data-situation-save disabled>Enregistrer la situation</button></div></section>';
+  return '<section class="manage-preview-settings manage-situation" data-manage-panel-content="situation" hidden><header><p class="manage-pack-eyebrow">EXPLORER · VERSION BÊTA</p><h2>Situation du pack</h2><p>Choisissez une situation pour le pack entier. Toutes ses tracks restent réunies dans Explorer.</p></header><div class="manage-situation-picker"><div class="creator-explorer-grid">'+SONARA_MANAGE_USAGES.map(([id,label,art])=>'<button type="button" class="creator-explorer-card tone-'+art+'" data-situation-choice="'+id+'" aria-pressed="'+String(pack.creator_usage===id)+'"><img class="creator-explorer-category-art" src="/assets/image/explorer/'+art+'.jpg" alt=""><strong>'+managePackEscape(label)+'</strong><span>Choisir cette situation</span></button>').join("")+'</div><label class="manage-situation-attestation"><input type="checkbox" data-situation-attest '+(pack.creator_attestation===true?"checked":"")+'> Je certifie que ce pack est conçu pour la création de contenu et sans tag vocal de producteur.</label><button type="button" class="manage-edit-submit" data-situation-save disabled>Enregistrer la situation du pack</button></div></section>';
 }
 
 function managePackStatusLabel(status) {
@@ -609,48 +608,35 @@ function renderManagePack(pack) {
   const editForm = managePackRoot.querySelector(".manage-pack-edit-form");
   const situationPanel=managePackRoot.querySelector(".manage-situation");
   if (situationPanel) {
-    const picker=situationPanel.querySelector(".manage-situation-picker");
-    const trackList=situationPanel.querySelector(".manage-situation-tracks");
-    picker.querySelector("[data-situation-back]").addEventListener("click",()=>{picker.hidden=true;trackList.hidden=false;trackList.querySelector("[aria-pressed=true]")?.focus();});
-    const choices=[...picker.querySelectorAll("[data-situation-choice]")];
-    const attest=picker.querySelector("[data-situation-attest]");
-    const save=picker.querySelector("[data-situation-save]");
-    let activeTrack=null, choice="";
+    const choices=[...situationPanel.querySelectorAll("[data-situation-choice]")];
+    const attest=situationPanel.querySelector("[data-situation-attest]");
+    const save=situationPanel.querySelector("[data-situation-save]");
+    let choice=SONARA_MANAGE_USAGES.some(u=>u[0]===pack.creator_usage) ? pack.creator_usage : "";
+    let saving=false;
     const refresh=()=>{
-      choices.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.situationChoice===choice)));
-      save.disabled=!activeTrack || !choice || !attest.checked;
+      choices.forEach(b=>{
+        b.setAttribute("aria-pressed",String(b.dataset.situationChoice===choice));
+        b.disabled=saving;
+      });
+      attest.disabled=saving;
+      save.disabled=saving || !choice || !attest.checked;
     };
-    situationPanel.querySelectorAll("[data-situation-track]").forEach(b=>b.addEventListener("click",()=>{
-      activeTrack=(pack.tracks||[]).find(t=>String(t.id)===b.dataset.situationTrack);
-      if(!activeTrack)return;
-      situationPanel.querySelectorAll("[data-situation-track]").forEach(row=>row.setAttribute("aria-pressed",String(row===b)));
-      choice=activeTrack.creator_usage || pack.creator_usage || "";
-      picker.querySelector("[data-situation-title]").textContent="Choisir la situation";
-      picker.querySelector("[data-situation-selected]").innerHTML=manageTrackIdentity(pack,activeTrack,pack.tracks.indexOf(activeTrack));
-      trackList.hidden=true;
-      attest.checked=pack.creator_attestation===true;
-      picker.hidden=false;
-      refresh();
-      picker.scrollIntoView({behavior:"smooth",block:"nearest"});
-    }));
     choices.forEach(b=>b.addEventListener("click",()=>{choice=b.dataset.situationChoice;refresh();}));
     attest.addEventListener("change",refresh);
     save.addEventListener("click",async()=>{
       if(save.disabled)return;
-      const chosenTrack=activeTrack, chosenUsage=choice;
-      save.disabled=true;
+      const chosenUsage=choice;
+      saving=true;refresh();
       try{
-        const response=await fetch(API_URL+"/api/creator/packs/"+encodeURIComponent(pack.id)+"/situation",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:managePackAccountId(),trackId:chosenTrack.id,creator_usage:chosenUsage,creator_attestation:attest.checked})});
+        const response=await fetch(API_URL+"/api/creator/packs/"+encodeURIComponent(pack.id)+"/situation",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({accountId:managePackAccountId(),creator_usage:chosenUsage,creator_attestation:attest.checked})});
         const data=await managePackReadJson(response);
         if(!response.ok)throw Error(data.message || "Enregistrement impossible.");
-        chosenTrack.creator_usage=chosenUsage;
-        pack.creator_usage=pack.creator_usage || chosenUsage;
+        pack.creator_usage=chosenUsage;
         pack.creator_attestation=true;
-        const row=situationPanel.querySelectorAll("[data-situation-track]");
-        row.forEach(b=>{if(b.dataset.situationTrack===String(chosenTrack.id))b.setAttribute("data-current-situation",SONARA_MANAGE_USAGES.find(u=>u[0]===chosenUsage)[1]);});
-        managePackToast("Situation enregistrée dans Explorer.");
-      }catch(e){managePackToast(e.message,"error");}finally{refresh();}
+        managePackToast("Situation du pack enregistrée dans Explorer.");
+      }catch(e){managePackToast(e.message,"error");}finally{saving=false;refresh();}
     });
+    refresh();
   }
   const updateAudioRightsVisibility = () => {
     const hasNewAudio = [...editForm.querySelectorAll('input[type="file"][name^="trackAudio_"]')]
@@ -783,7 +769,7 @@ function renderManagePack(pack) {
     const button = event.currentTarget;
     if (String(pack.contentType || "audio").toLowerCase() === "audio" && (!pack.creator_usage || pack.creator_attestation !== true)) {
       managePackRoot.querySelector('[data-manage-panel="situation"]')?.click();
-      managePackRoot.querySelector('[data-situation-track]')?.focus();
+      managePackRoot.querySelector('[data-situation-choice]')?.focus();
       managePackToast("Choisis un usage et confirme l’attestation, puis enregistre avant de republier.", "error");
       return;
     }

@@ -160,7 +160,7 @@
     for (const [id, [icon, description, tone]] of choices) {
       const button = el("button", "creator-explorer-card tone-" + tone);
       button.type = "button";
-      const count = packs.filter(pack => (pack.creator_usages || [pack.creator_usage]).includes(id)).length;
+      const count = packs.filter(pack => pack.creator_usage === id).length;
       const art = el("img", "creator-explorer-category-art");
       art.alt = "";
       art.src = "/assets/image/explorer/" + tone + ".jpg";
@@ -193,7 +193,7 @@
       categoryTitle.textContent = chosenFormat ? "Catégories pour " + shortcutButtons.get(chosenFormat).querySelector("strong").textContent : "Toutes les catégories";
       results.replaceChildren();
       if (!selection) return;
-      const filtered = packs.filter(pack => (pack.creator_usages || [pack.creator_usage]).includes(selection));
+      const filtered = packs.filter(pack => pack.creator_usage === selection);
       resultTitle.textContent = "Packs disponibles · " + creatorUsages[selection];
       resultStatus.textContent = filtered.length ? filtered.length + (filtered.length === 1 ? " pack" : " packs") : "Pas encore de pack pour cette sélection. D’autres arriveront après validation.";
       if (filtered.length) renderSectionCards(results, { kind: "packs", items: filtered }, { limit: Infinity });
