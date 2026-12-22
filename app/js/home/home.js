@@ -1220,9 +1220,10 @@ function syncHomeQuickPreviewButton(state) {
   window.lucide?.createIcons?.();
 }
 
-function stopHomeQuickPreview() {
+function stopHomeQuickPreview(keepPlayer = false) {
   const state = homeQuickPreview;
-  if (!state) return;
+  if (!state) { if (keepPlayer !== true) window.SonaraHomeTopTrackPlayer?.hide(); return; }
+  if (keepPlayer !== true) window.SonaraHomeTopTrackPlayer?.hide();
   // Invalidate callbacks BEFORE unloading the old media. Chrome may emit
   // an error or reject play() when a source is deliberately interrupted.
   homeQuickPreview = null;
@@ -1234,29 +1235,31 @@ function stopHomeQuickPreview() {
   syncHomeQuickPreviewButton({ ...state, audio: null });
 }
 
-function toggleHomeQuickPreview(button, title, source, limit, next = null) {
+function toggleHomeQuickPreview(button, title, source, limit, next = null, metadata = {}, previous = null) {
   let state = homeQuickPreview;
   if (state?.button === button && state.status !== "paused") {
     state.attempt++;
     state.status = "paused";
     state.audio.pause();
     syncHomeQuickPreviewButton(state);
+    window.SonaraHomeTopTrackPlayer?.sync(state);
     return;
   }
   if (state?.button !== button) {
-    stopHomeQuickPreview();
+    stopHomeQuickPreview(true);
     if (!source) {
+      window.SonaraHomeTopTrackPlayer?.hide();
       showHomeAudioError();
       return;
     }
     const audio = new Audio(source);
-    state = { audio, button, title, limit, next, attempt: 0, status: "paused" };
+    state = { audio, button, title, limit, next, previous, metadata, attempt: 0, status: "paused" };
     homeQuickPreview = state;
     const isCurrent = () => homeQuickPreview === state;
     const finish = () => {
       if (!isCurrent()) return;
       const advance = state.status !== "paused" && !document.hidden ? state.next : null;
-      stopHomeQuickPreview();
+      stopHomeQuickPreview(Boolean(advance));
       advance?.();
     };
     const fail = () => {
@@ -1267,11 +1270,13 @@ function toggleHomeQuickPreview(button, title, source, limit, next = null) {
     audio.addEventListener("playing", () => {
       if (!isCurrent() || state.status === "paused") return;
       state.status = "playing";
+      window.SonaraHomeTopTrackPlayer?.sync(state);
     });
     audio.addEventListener("timeupdate", () => {
       if (!isCurrent()) return;
       const timer = button.querySelector(".home-track-preview-time");
       if (timer) timer.textContent = String(Math.max(0, Math.ceil(limit - audio.currentTime)));
+      window.SonaraHomeTopTrackPlayer?.progress(state);
       if (audio.currentTime >= limit) finish();
     });
     audio.addEventListener("ended", finish);
@@ -1280,6 +1285,7 @@ function toggleHomeQuickPreview(button, title, source, limit, next = null) {
   state.status = "loading";
   const attempt = ++state.attempt;
   syncHomeQuickPreviewButton(state);
+  window.SonaraHomeTopTrackPlayer?.sync(state);
   try {
     Promise.resolve(state.audio.play()).catch(error => {
       if (homeQuickPreview !== state || state.attempt !== attempt || state.status === "paused") return;
@@ -1353,9 +1359,8 @@ function createQuickTrackCard(track = {}, index = 0) {
     const source = packId && trackId
       ? `${API_URL}/api/media/preview/${encodeURIComponent(packId)}/${encodeURIComponent(trackId)}`
       : "";
-    toggleHomeQuickPreview(previewButton, title.textContent, source, limit, () => {
-      card.nextElementSibling?.querySelector(".home-track-preview")?.click();
-    });
+    const adjacent = direction => { const row = card[direction]; if (!row) return null; return () => { row.scrollIntoView({block:"nearest",inline:"nearest"}); row.querySelector(".home-track-preview")?.click(); }; };
+    toggleHomeQuickPreview(previewButton, title.textContent, source, limit, adjacent("nextElementSibling"), {cover:imageUrl,artist:artist.textContent}, adjacent("previousElementSibling"));
   });
 
   const action = document.createElement("button");

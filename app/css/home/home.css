@@ -3275,3 +3275,7 @@ body.home .home-track-preview:focus-visible, body.home .home-track-action:focus-
   body.home .home-track-card { padding-inline: 5px; gap: 7px; grid-template-columns: 20px 56px minmax(0,1fr) minmax(62px,auto); }
   body.home .home-track-grid { grid-auto-columns: minmax(270px, 100%); }
 }
+
+/* Top Tracks: one full-width horizontal row, not stacks of three. */
+body.home .home-track-grid, body.home.home-local-v1 .home-track-grid {display:grid;grid-template-rows:auto;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns: minmax(0,100%);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;gap:12px;min-width:0;width:100%;padding-bottom:4px;}
+body.home .home-track-grid .home-track-card {scroll-snap-align:start;width:100%;}

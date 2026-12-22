@@ -89,3 +89,15 @@ test("nomme plusieurs playlists d'une même catégorie sans doublon simple", () 
     ]
   );
 });
+
+
+test("Top tracks: newest first, weekly rotation only with enough alternatives", () => {
+  const packs=Array.from({length:20},(_,i)=>({...pack(String(i),"Piano",1,"artist"),publishedAt:new Date(Date.UTC(2026,0,i+1)).toISOString()}));
+  const first=buildAutoPlaylists(packs,{now:"2026-12-21"});
+  const same=buildAutoPlaylists(packs,{now:"2026-12-25"});
+  const next=buildAutoPlaylists(packs,{now:"2026-12-28"});
+  const ids=x=>x.quickTracks.map(t=>t.trackId);
+  assert.equal(first.quickTracks.length,12);assert.equal(ids(first)[0],"track-19");assert.deepEqual(ids(first),ids(same));assert.notDeepEqual(ids(first),ids(next));
+  assert.equal(first.quickTracksResetPolicy,"weekly");assert.equal(first.resetPolicy,"monthly");
+  assert.deepEqual(ids(buildAutoPlaylists(packs.slice(0,3),{now:"2026-12-21"})),["track-2","track-1","track-0"]);
+});

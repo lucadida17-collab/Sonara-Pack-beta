@@ -118,6 +118,7 @@ function publicTrack(pack = {}) {
 
   return {
     packId: clean(pack.id),
+    publishedAt: clean(pack.publishedAt || pack.moderatedAt || pack.createdAt || track.publishedAt || track.createdAt),
     trackId: clean(track.id),
     title: clean(track.title || pack.title || "Track Sonara") || "Track Sonara",
     packTitle: clean(pack.title || track.title || "Single Sonara") || "Single Sonara",
@@ -302,12 +303,16 @@ function buildAutoPlaylists(rawPacks = [], options = {}) {
     return a.category.display.localeCompare(b.category.display, "fr") || a.id.localeCompare(b.id);
   });
 
-  const quickTracks = [...singles]
-    .sort((a, b) =>
-      deterministicScore(`${editionKey}:quick-tracks`, a.trackId) -
-      deterministicScore(`${editionKey}:quick-tracks`, b.trackId)
-    )
-    .slice(0, AUTO_PLAYLIST_MAX_TRACKS);
+  // Top Tracks renew every Monday UTC independently of monthly playlists.
+  const now = new Date(options.now || Date.now());
+  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay()+6)%7));
+  const quickTracksWeek = day.toISOString().slice(0,10);
+  const newestFirst = (a,b) => (Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0) || a.trackId.localeCompare(b.trackId);
+  const orderedTracks = [...singles].sort(newestFirst);
+  // Retain every track in a small catalogue; rotate once there are alternatives.
+  const others = orderedTracks.slice(1).sort((a,b)=>deterministicScore(quickTracksWeek,a.packId+':'+a.trackId)-deterministicScore(quickTracksWeek,b.packId+':'+b.trackId));
+  const quickTracks = orderedTracks.length <= AUTO_PLAYLIST_MAX_TRACKS ? orderedTracks : [orderedTracks[0],...others.slice(0,AUTO_PLAYLIST_MAX_TRACKS-1)].sort(newestFirst);
 
   return {
     editionKey,
@@ -315,6 +320,8 @@ function buildAutoPlaylists(rawPacks = [], options = {}) {
     resetPolicy: "monthly",
     commissionRate: AUTO_PLAYLIST_COMMISSION_RATE,
     quickTracks,
+    quickTracksWeek,
+    quickTracksResetPolicy: "weekly",
     playlists
   };
 }
