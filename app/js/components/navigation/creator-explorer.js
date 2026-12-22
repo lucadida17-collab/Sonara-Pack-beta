@@ -16,8 +16,8 @@
     television: ["documentary_suspense", "intro_transition", "cinematic_emotion", "podcast_chill"],
     films: ["cinematic_emotion", "documentary_suspense", "intro_transition"],
   };
-  const local = /^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(location.hostname);
-  if (!local) return; // À porter sur TEST avant toute ouverture publique.
+  // Explorer est ouvert en Pré-V1 sur LOCAL, TEST et MAIN.
+  // Le filtre de rôle et le catalogue validé côté serveur restent en place.
   let profile;
   try { profile = JSON.parse(localStorage.getItem("sonaraProfile") || "null"); } catch { return; }
   if (!["user", "both"].includes(String(profile?.role || "").toLowerCase())) return;
