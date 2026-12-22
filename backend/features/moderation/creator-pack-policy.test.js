@@ -132,3 +132,73 @@ test("PATCH local classe exclusivement le pack et refuse les anciens clients par
   assert.equal(candidate.tracks[0].creator_usage,"podcast_chill");
   assert.equal(saves,1);
 });
+
+
+test("global plus optional track purposes yield one category each without mutating tracks",()=>{
+  const P=require("./creator-pack-policy");
+  const candidate={...pack,tracks:[{id:"t1"},{id:"t2"},{id:"t3"}]};
+  const rawTracks=JSON.stringify(candidate.tracks);
+  const items=[{trackId:"t1",usage:"gaming_tech"},{trackId:"t2",usage:"gaming_tech"},{trackId:"t3",usage:"urban_energy"}];
+  assert.equal(P.setPackSituation(candidate,"cinematic_emotion",true,items),null);
+  assert.deepEqual(P.catalogueUsageIds(candidate),["cinematic_emotion","gaming_tech","urban_energy"]);
+  assert.deepEqual(P.catalogueTrackUsages(candidate),items);
+  assert.equal(JSON.stringify(candidate.tracks),rawTracks);
+  for(const invalid of [[{trackId:"foreign",usage:"gaming_tech"}],[{trackId:"t1",usage:"wrong"}],[{trackId:"t1",usage:"gaming_tech"},{trackId:"t1",usage:"urban_energy"}],null]){
+    assert.equal(P.setPackSituation(candidate,"podcast_chill",true,invalid).code,"PACK_TRACK_USAGE_INVALID");
+    assert.equal(candidate.creator_usage,"cinematic_emotion");
+    assert.deepEqual(candidate.creator_track_usages,items);
+  }
+  assert.equal(P.setPackSituation(candidate,"podcast_chill",true),null);
+  assert.equal(candidate.creator_track_usages.length,3);
+  assert.equal(P.setPackSituation(candidate,"cinematic_emotion",true,[]),null);
+  assert.deepEqual(P.catalogueUsageIds(candidate),["cinematic_emotion"]);
+  assert.equal(P.catalogueUsageIds({tracks:candidate.tracks,creator_track_usages:items}).length,0);
+});
+test("PATCH local records global and track situations atomically, rejects foreign tracks",async()=>{
+  const candidate={...pack,id:"p1",tracks:[{id:"t1"},{id:"t2"}]};
+  let saves=0;
+  const route=localRoute('app.patch("/api/creator/packs/:id/situation",','app.patch("/api/creator/packs/:id/license-duration",',{
+    packsPath:"fixture",readJsonArray:()=>[candidate],writeJsonArray:()=>saves++,
+    creatorPackBelongsTo:(_pack,id)=>id==="artist",isPackHiddenByModeration:()=>false,isAudioCreatorCandidate:()=>true
+  });
+  const request={params:{id:"p1"},sonaraIdentity:{accountId:"artist"},body:{accountId:"artist",creator_usage:"cinematic_emotion",creator_attestation:true,creator_track_usages:[{trackId:"t1",usage:"gaming_tech"}]}};
+  assert.equal((await route({...request,body:{...request.body,creator_track_usages:[{trackId:"foreign",usage:"gaming_tech"}]}})).code,422);
+  assert.equal(saves,0);
+  assert.equal((await route({...request,sonaraIdentity:{accountId:"other"}})).code,403);
+  const response=await route(request);
+  assert.equal(response.code,200);
+  assert.deepEqual(JSON.parse(JSON.stringify(response.body.creator_usages)),["cinematic_emotion","gaming_tech"]);
+  assert.equal(candidate.tracks[0].creator_usage,undefined);
+  assert.equal(saves,1);
+});
+test("Explorer secondary categories open the whole pack with the matching track id",()=>{
+  const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+  const source=fs.readFileSync(path.resolve(__dirname,"../../../app/js/components/navigation/creator-explorer.js"),"utf8");
+  const start=source.indexOf("  const matchesSituation = "),end=source.indexOf("  async function load()",start);
+  const helpers=vm.runInNewContext(`(function(){${source.slice(start,end)};return{matchesSituation,explorerPackLink}})()`,{encodeURIComponent});
+  const p={id:"p1",creator_usage:"cinematic_emotion",creator_usages:["cinematic_emotion","gaming_tech"],creator_track_usages:[{trackId:"t1",usage:"gaming_tech"},{trackId:"t2",usage:"gaming_tech"}],tracks:[{id:"t1"},{id:"t2"}]};
+  assert.equal(helpers.matchesSituation(p,"gaming_tech"),true);
+  assert.equal(helpers.matchesSituation(p,"podcast_chill"),false);
+  assert.equal(helpers.explorerPackLink(p,"cinematic_emotion"),p);
+  assert.equal(helpers.explorerPackLink(p,"gaming_tech").packLink,"/app/pages/catalog/pack.html?id=p1&trackId=t1&situation=gaming_tech");
+});
+
+
+test("Mongo situation route writes validated metadata only, never overwrites tracks",async()=>{
+  const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+  const source=fs.readFileSync(path.resolve(__dirname,"../../../server.js"),"utf8");
+  const start=source.indexOf('app.patch("/api/creator/packs/:id/situation"'),end=source.indexOf('app.patch("/api/creator/packs/:id/preview"',start);
+  assert.ok(start>=0&&end>start);
+  const P=require("./creator-pack-policy"); let route,updates=[];
+  const item={...pack,id:"p1",_id:"mongo-id",tracks:[{id:"t1"},{id:"t2"}]};
+  vm.runInNewContext(source.slice(start,end),{app:{patch(_route,fn){route=fn;}},packsCollection:{findOne:async()=>item,updateOne:async(filter,update)=>{updates.push({filter,update});return{matchedCount:1};}},creatorPackBelongsTo:(_pack,id)=>id==="artist",isAudioCreatorCandidate:()=>true,creatorPackPolicy:P,Date,String});
+  async function invoke(request){ const response={code:200,status(code){this.code=code;return this;},json(body){this.body=body;return this;}}; await route(request,response);return response; }
+  const request={params:{id:"p1"},sonaraIdentity:{accountId:"artist"},body:{accountId:"artist",creator_usage:"cinematic_emotion",creator_attestation:true,creator_track_usages:[{trackId:"t1",usage:"gaming_tech"}]}};
+  assert.equal((await invoke({...request,sonaraIdentity:{accountId:"intruder"}})).code,403);
+  assert.equal((await invoke({...request,body:{...request.body,creator_track_usages:[{trackId:"other",usage:"gaming_tech"}]}})).code,422);
+  assert.equal(updates.length,0);
+  assert.equal((await invoke(request)).code,200);
+  assert.equal(updates.length,1);
+  assert.equal(updates[0].update.$set.tracks,undefined);
+  assert.equal(updates[0].update.$set.creator_track_usages[0].trackId,"t1");
+});

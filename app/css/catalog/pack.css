@@ -4829,3 +4829,5 @@ body.pack-page .pack-artist-reward-badge {
   flex: 0 0 23px;
   filter: drop-shadow(0 1px 3px #0009);
 }
+
+body.pack-page :is(.track-row,.track-row-mobile).explorer-situation-match { outline: 1px solid rgba(99,232,255,.55); outline-offset: -1px; border-radius: 12px; background: linear-gradient(90deg,rgba(21,173,255,.10),rgba(99,84,255,.05)); }

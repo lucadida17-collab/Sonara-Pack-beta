@@ -36,14 +36,14 @@
   const detail=document.getElementById("beta-pack-detail");
   if (!home || !explorer || !detail) return;
   const status=document.getElementById("beta-catalog-status");
-  let catalogue=[],classification=new Map();
+  let catalogue=[],classification=new Map(),matchedTracks=new Map();
   function signup(pack){
     const a=el("a","beta-action","Créer un compte pour télécharger");
     const returnTo="/app/pages/catalog/pack.html?id="+encodeURIComponent(pack.id);
     a.href="/app/pages/auth/inscription.html?returnTo="+encodeURIComponent(returnTo);
     return a;
   }
-  function card(pack){
+  function card(pack,usage=null){
     const article=el("article","beta-card beta-catalog-pack");
     const cover=el("img","beta-cover");
     cover.alt="Pochette de "+pack.title;
@@ -54,16 +54,19 @@
     } catch {}
     article.append(el("h3","",pack.title),el("p","",pack.artist));
     const tracks=Array.isArray(pack.tracks)?pack.tracks:[];
-    article.append(el("p","",tracks.length+" titre"+(tracks.length===1?"":"s")),action("Découvrir le pack",()=>openPack(pack)));
+    article.append(el("p","",tracks.length+" titre"+(tracks.length===1?"":"s")),action("Découvrir le pack",()=>openPack(pack,usage)));
     return article;
   }
-  function openPack(pack){
+  function openPack(pack,usage=null){
     detail.replaceChildren();
     const back=action("Retour à la sélection",()=>{detail.hidden=true; detail.querySelectorAll("audio").forEach(a=>a.pause());},"creator-explorer-back");
     detail.append(back,el("h2","",pack.title),el("p","",pack.artist));
-    for (const track of pack.tracks || []){
+    const matches=new Set((matchedTracks.get(pack.id)||[]).filter(item=>item.usage===usage).map(item=>item.trackId));
+    const relevant=[...(pack.tracks||[])].sort((a,b)=>Number(matches.has(String(b.id)))-Number(matches.has(String(a.id))));
+    for (const track of relevant){
       const section=el("article","beta-card");
       section.append(el("h3","",track.title));
+      if(matches.has(String(track.id)))section.append(el("p","creator-explorer-badge","Adaptée à cette situation"));
       const src=safePreview(origin,pack,track);
       if(src){const audio=el("audio");audio.controls=true;audio.preload="none";audio.setAttribute("controlslist","nodownload");audio.setAttribute("aria-label","Extrait 30 secondes : "+track.title);audio.src=src;section.append(audio);}
       else section.append(el("p","","Extrait indisponible."));
@@ -73,10 +76,10 @@
     detail.hidden=false;
     detail.scrollIntoView({block:"start",behavior:"smooth"});
   }
-  function renderCards(root,packs){
+  function renderCards(root,packs,usage=null){
     root.replaceChildren();
     if(!packs.length){root.append(el("p","creator-explorer-status","Pas encore de pack pour cette sélection. D’autres arriveront après validation."));return;}
-    root.append(...packs.map(card));
+    root.append(...packs.map(pack=>card(pack,usage)));
   }
   function renderExplorer(format=null,usage=null){
     explorer.replaceChildren();
@@ -88,7 +91,7 @@
     explorer.append(action(usage?"Retour aux catégories":"Retour aux formats",()=>renderExplorer(usage?format:null),"creator-explorer-back"));
     if(usage){
       explorer.append(el("h2","","Packs disponibles · "+usage[1]));
-      const results=el("div","beta-grid");renderCards(results,catalogue.filter(p=>(classification.get(p.id)||[]).includes(usage[0])));explorer.append(results);return;
+      const results=el("div","beta-grid");renderCards(results,catalogue.filter(p=>(classification.get(p.id)||[]).includes(usage[0])),usage[0]);explorer.append(results);return;
     }
     const grid=el("div","creator-explorer-grid");
     for(const id of format[2]){
@@ -106,7 +109,7 @@
     catalogue=Array.isArray(data.packs)?data.packs.filter(p=>p && typeof p.id==="string" && Array.isArray(p.tracks)):[];
     try{
       const discovery=await fetch(origin+"/api/packs?surface=creator_explorer",{credentials:"omit",cache:"no-store"});
-      if(discovery.ok){const data=await discovery.json();classification=new Map((data.packs||[]).filter(p=>usages.some(u=>u[0]===p.creator_usage)).map(p=>[p.id,[p.creator_usage]]));}
+      if(discovery.ok){const data=await discovery.json();classification=new Map((data.packs||[]).filter(p=>usages.some(u=>u[0]===p.creator_usage)).map(p=>[p.id,[...new Set([p.creator_usage,...(Array.isArray(p.creator_usages)?p.creator_usages:[])])]]));matchedTracks=new Map((data.packs||[]).map(p=>[p.id,Array.isArray(p.creator_track_usages)?p.creator_track_usages:[]]));}
     }catch{}
     status.textContent=catalogue.length?"":"Aucun pack disponible pour le moment.";
     renderCards(home,catalogue);

@@ -383,3 +383,35 @@
     padding-inline: 16px;
   }
 }
+
+
+/* Version en pied du contenu : visible uniquement sur mobile. */
+.sonara-mobile-version { display:none; }
+@media (width < 900px) {
+  body.home.sonara-shell-page .sonara-mobile-version,
+  body.creator-dashboard-body.sonara-shell-page .sonara-mobile-version {
+    display:block;
+    box-sizing:border-box;
+    width:100%;
+    padding:22px 14px 14px;
+    text-align:center;
+    color:rgba(195,224,242,.48);
+    font-size:.72rem;
+    font-weight:650;
+    letter-spacing:.045em;
+  }
+  body.home.sonara-shell-page .scroll-zone > .shell-content,
+  body.creator-dashboard-body.sonara-shell-page .scroll-zone > .creator-page {
+    padding-bottom:18px;
+  }
+  body.creator-dashboard-body.sonara-shell-page .sonara-mobile-version {
+    padding-bottom:calc(88px + env(safe-area-inset-bottom,0px));
+  }
+  body.home.sonara-shell-page {
+    background:
+      radial-gradient(ellipse at 75% 0%,rgba(0,158,255,.13),transparent 33%),
+      radial-gradient(ellipse at 100% 100%,rgba(91,69,255,.08),transparent 32%),
+      #07090e !important;
+  }
+  body.home.sonara-shell-page :is(.desktop-shell,.desktop-workspace,.app-layout,.main-content,.scroll-zone,.home-content) { background:transparent; }
+}

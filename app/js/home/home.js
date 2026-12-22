@@ -4,6 +4,8 @@ let packs = [];
 let homeSections = [];
 let autoPlaylistPayload = null;
 let homeQuickPreview = null;
+window.addEventListener("pagehide", stopHomeQuickPreview);
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopHomeQuickPreview(); });
 
 
 const homeCommercialState = window.SonaraCommercial;
@@ -555,7 +557,7 @@ async function loadHome() {
   if (creatorUsages) {
     homeSections = Object.entries(creatorUsages).map(([id, title]) => ({
       id: `usage:${id}`, kind: "discovery", title,
-      items: packs.filter(pack => pack.creator_usage === id),
+      items: packs.filter(pack => pack.creator_usage === id || (Array.isArray(pack.creator_usages) && pack.creator_usages.includes(id))),
     })).filter(section => section.items.length);
   } else {
     homeSections = applySingleAndPlaylistPresentation(homeSections, packs, autoPlaylistPayload);
@@ -1206,14 +1208,90 @@ function createPackCard(pack = {}) {
 
 
 
+
+function syncHomeQuickPreviewButton(state) {
+  const active = state.status === "loading" || state.status === "playing";
+  const remaining = Math.max(0, Math.ceil(state.limit - (state.audio?.currentTime || 0)));
+  state.button.classList.toggle("is-playing", active);
+  state.button.closest?.(".home-track-card")?.classList.toggle("is-playing", active);
+  state.button.setAttribute("aria-pressed", String(active));
+  state.button.setAttribute("aria-label", active ? `Mettre en pause ${state.title}` : `Écouter ${state.title} pendant ${state.limit} secondes`);
+  state.button.innerHTML = `<i data-lucide="${active ? "pause" : "play"}" aria-hidden="true"></i><span class="home-track-preview-time">${remaining}</span>`;
+  window.lucide?.createIcons?.();
+}
+
 function stopHomeQuickPreview() {
-  if (!homeQuickPreview) return;
-  homeQuickPreview.audio.pause();
-  homeQuickPreview.audio.src = "";
-  homeQuickPreview.button?.classList.remove("is-playing");
-  const timer = homeQuickPreview.button?.querySelector(".home-track-preview-time");
-  if (timer) timer.textContent = String(homeQuickPreview.limit || 30);
+  const state = homeQuickPreview;
+  if (!state) return;
+  // Invalidate callbacks BEFORE unloading the old media. Chrome may emit
+  // an error or reject play() when a source is deliberately interrupted.
   homeQuickPreview = null;
+  state.attempt++;
+  state.status = "idle";
+  state.audio.pause();
+  state.audio.removeAttribute("src");
+  state.audio.load();
+  syncHomeQuickPreviewButton({ ...state, audio: null });
+}
+
+function toggleHomeQuickPreview(button, title, source, limit, next = null) {
+  let state = homeQuickPreview;
+  if (state?.button === button && state.status !== "paused") {
+    state.attempt++;
+    state.status = "paused";
+    state.audio.pause();
+    syncHomeQuickPreviewButton(state);
+    return;
+  }
+  if (state?.button !== button) {
+    stopHomeQuickPreview();
+    if (!source) {
+      showHomeAudioError();
+      return;
+    }
+    const audio = new Audio(source);
+    state = { audio, button, title, limit, next, attempt: 0, status: "paused" };
+    homeQuickPreview = state;
+    const isCurrent = () => homeQuickPreview === state;
+    const finish = () => {
+      if (!isCurrent()) return;
+      const advance = state.status !== "paused" && !document.hidden ? state.next : null;
+      stopHomeQuickPreview();
+      advance?.();
+    };
+    const fail = () => {
+      if (!isCurrent() || state.status === "paused") return;
+      stopHomeQuickPreview();
+      showHomeAudioError();
+    };
+    audio.addEventListener("playing", () => {
+      if (!isCurrent() || state.status === "paused") return;
+      state.status = "playing";
+    });
+    audio.addEventListener("timeupdate", () => {
+      if (!isCurrent()) return;
+      const timer = button.querySelector(".home-track-preview-time");
+      if (timer) timer.textContent = String(Math.max(0, Math.ceil(limit - audio.currentTime)));
+      if (audio.currentTime >= limit) finish();
+    });
+    audio.addEventListener("ended", finish);
+    audio.addEventListener("error", fail);
+  }
+  state.status = "loading";
+  const attempt = ++state.attempt;
+  syncHomeQuickPreviewButton(state);
+  try {
+    Promise.resolve(state.audio.play()).catch(error => {
+      if (homeQuickPreview !== state || state.attempt !== attempt || state.status === "paused") return;
+      stopHomeQuickPreview();
+      if (error?.name !== "AbortError") showHomeAudioError(error);
+    });
+  } catch (error) {
+    if (homeQuickPreview === state && state.attempt === attempt) {
+      stopHomeQuickPreview();
+      showHomeAudioError(error);
+    }
+  }
 }
 
 function showHomeAudioError(error) {
@@ -1227,9 +1305,12 @@ function showHomeAudioError(error) {
   window.setTimeout(() => banner.remove(), 5500);
 }
 
-function createQuickTrackCard(track = {}) {
+function createQuickTrackCard(track = {}, index = 0) {
   const card = document.createElement("article");
   card.className = "home-track-card";
+  const number = document.createElement("span");
+  number.className = "home-track-number";
+  number.textContent = "#" + (index + 1);
 
   const cover = document.createElement("div");
   cover.className = "home-track-cover";
@@ -1256,76 +1337,24 @@ function createQuickTrackCard(track = {}) {
   const previewButton = document.createElement("button");
   previewButton.type = "button";
   previewButton.className = "home-track-preview";
-  const limit = Math.min(30, Math.max(1, Number(track.previewDuration || 30)));
+  const limit = Math.min(30, Math.max(1, Number(track.previewDuration) || 30));
   previewButton.innerHTML = `
     <i data-lucide="play" aria-hidden="true"></i>
     <span class="home-track-preview-time">${limit}</span>
   `;
+  previewButton.setAttribute("aria-pressed", "false");
   previewButton.setAttribute("aria-label", `Écouter ${title.textContent} pendant ${limit} secondes`);
 
-  previewButton.addEventListener("click", async () => {
-    // "Top Track" must always play the processed 30 s preview, not a
-    // purchased full-audio ticket. The source has artist-selected timing
-    // and both 5 s fades encoded by the protected media endpoint.
-    const previewPackId = track.packId || track.sourcePackId;
-    const previewTrackId = track.trackId || track.id;
-    const source = previewPackId && previewTrackId
-      ? `${API_URL}/api/media/preview/${encodeURIComponent(previewPackId)}/${encodeURIComponent(previewTrackId)}`
-      : getFilePath(track.audioName || track.audio || "");
-    if (/\/api\/media\/full\//.test(source)) {
-      showHomeAudioError(new Error("Lien de preview manquant"));
-      return;
-    }
-    if (!source) {
-      showHomeAudioError(new Error("Preview manquante"));
-      return;
-    }
-    if (homeQuickPreview?.button === previewButton) {
-      stopHomeQuickPreview();
-      window.lucide?.createIcons?.();
-      return;
-    }
-    stopHomeQuickPreview();
-    const audio = new Audio(source);
-    const start = /\/api\/media\/preview\//.test(source)
-      ? 0 : Math.max(0, Number(track.previewStart || 0));
-    homeQuickPreview = { audio, button: previewButton, limit };
-    previewButton.classList.add("is-playing");
-    previewButton.innerHTML = `
-      <i data-lucide="pause" aria-hidden="true"></i>
-      <span class="home-track-preview-time">${limit}</span>
-    `;
-    window.lucide?.createIcons?.();
-    const timer = previewButton.querySelector(".home-track-preview-time");
-    const finish = () => {
-      if (homeQuickPreview?.audio !== audio) return;
-      stopHomeQuickPreview();
-      previewButton.innerHTML = `
-        <i data-lucide="play" aria-hidden="true"></i>
-        <span class="home-track-preview-time">${limit}</span>
-      `;
-      window.lucide?.createIcons?.();
-    };
-    audio.addEventListener("loadedmetadata", () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        audio.currentTime = Math.min(start, Math.max(0, audio.duration - 0.2));
-      }
-    }, { once: true });
-    audio.addEventListener("timeupdate", () => {
-      const elapsed = Math.max(0, audio.currentTime - start);
-      const remaining = Math.max(0, Math.ceil(limit - elapsed));
-      if (timer) timer.textContent = String(remaining);
-      if (elapsed >= limit) finish();
-    });
-    audio.addEventListener("ended", finish, { once: true });
-    audio.addEventListener("error", () => {
-      finish();
-      showHomeAudioError();
-    }, { once: true });
-    // play() stays within the user gesture, never behind a fetch.
-    audio.play().catch((error) => {
-      finish();
-      if (error?.name !== "AbortError") showHomeAudioError(error);
+  previewButton.addEventListener("click", event => {
+    event.stopPropagation();
+    // All Top Tracks use the protected, already processed preview (never the master).
+    const packId = track.packId || track.sourcePackId;
+    const trackId = track.trackId || track.id;
+    const source = packId && trackId
+      ? `${API_URL}/api/media/preview/${encodeURIComponent(packId)}/${encodeURIComponent(trackId)}`
+      : "";
+    toggleHomeQuickPreview(previewButton, title.textContent, source, limit, () => {
+      card.nextElementSibling?.querySelector(".home-track-preview")?.click();
     });
   });
 
@@ -1338,7 +1367,11 @@ function createQuickTrackCard(track = {}) {
     window.location.href = `/app/pages/catalog/pack.html?id=${encodeURIComponent(track.packId || "")}`;
   });
 
-  card.append(cover, copy, previewButton, action);
+  cover.append(previewButton);
+  card.append(number, cover, copy, action);
+  card.addEventListener("click", event => {
+    if (!event.target.closest("button, a")) previewButton.click();
+  });
   return card;
 }
 
@@ -1447,8 +1480,8 @@ function renderSectionCards(
   }
 
   if (section?.kind === "tracks") {
-    items.forEach((track) => {
-      row.appendChild(createQuickTrackCard(track));
+    items.forEach((track, index) => {
+      row.appendChild(createQuickTrackCard(track, index));
     });
     return;
   }
@@ -1633,6 +1666,7 @@ function createDistributionSectionMarkup(
 
 
 function renderHome() {
+  stopHomeQuickPreview();
   destroyHomeScrollControls();
 
   const isCatalogueEmpty = homeSections.length === 0;
@@ -1704,6 +1738,7 @@ function renderHome() {
 
 
 function renderHomeSectionViewAll(sectionId) {
+  stopHomeQuickPreview();
   destroyHomeScrollControls();
   content?.classList.remove("is-empty-catalogue");
 

@@ -1,10 +1,10 @@
-const SONARA_VERSION = "Pre V1.10.31";
+const SONARA_VERSION = "Pre V1.50.31";
 
 window.SONARA_VERSION =
   SONARA_VERSION;
 
 function syncSonaraVersionLabels() {
-  document.querySelectorAll(".desktop-brand-version").forEach((element) => {
+  document.querySelectorAll(".desktop-brand-version, .sonara-mobile-version").forEach((element) => {
     element.textContent = `Version ${SONARA_VERSION}`;
   });
 }

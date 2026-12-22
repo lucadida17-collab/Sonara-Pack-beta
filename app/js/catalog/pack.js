@@ -2175,6 +2175,16 @@ function renderPack() {
     bindPackShareButton();
 
     setupPackPreviewPlayer();
+    const explorerUsage = params.get("situation");
+    const relevantTracks = new Set((Array.isArray(packData.creator_track_usages)?packData.creator_track_usages:[]).filter(item=>item.usage===explorerUsage).map(item=>String(item.trackId)));
+    if (explorerUsage && relevantTracks.size) {
+      const matched = [...document.querySelectorAll(".track-row[data-track-id], .track-row-mobile[data-track-id]")].filter(row=>relevantTracks.has(row.dataset.trackId));
+      matched.forEach(row=>{ row.classList.add("explorer-situation-match"); row.setAttribute("aria-label","Track adaptée à la situation Explorer"); });
+      requestAnimationFrame(()=>{
+        const first=matched.find(row=>row.dataset.trackId===trackId && row.getClientRects().length)||matched.find(row=>row.getClientRects().length);
+        first?.scrollIntoView({block:"center",behavior:"smooth"});
+      });
+    }
 
     const btnAcheter = document.querySelectorAll('.btn-acheter, .btn-acheter-desktop');
     const noticeOverlay = document.querySelector('.notice-overlay');

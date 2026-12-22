@@ -4573,13 +4573,13 @@ app.patch("/api/creator/packs/:id/situation", async (req,res)=>{
     const pack=await packsCollection.findOne({id:String(req.params.id), moderationHidden:{$ne:true}, rejectionForfeitedAt:{$exists:false}});
     if(!pack || !creatorPackBelongsTo(pack,accountId)) return res.status(404).json({success:false,message:"Pack introuvable."});
     if(!isAudioCreatorCandidate(pack)) return res.status(422).json({success:false,message:"Cette situation est réservée aux packs musicaux."});
-    if(req.body?.trackId != null)return res.status(422).json({success:false,code:"PACK_SITUATION_ONLY",message:"Actualise la page : la situation concerne le pack entier."});
-    const issue=creatorPackPolicy.setPackSituation(pack,req.body?.creator_usage,req.body?.creator_attestation===true);
+    if(req.body?.trackId != null)return res.status(422).json({success:false,code:"PACK_SITUATION_ONLY",message:"Actualise la page pour gérer les situations du pack et de ses tracks."});
+    const issue=creatorPackPolicy.setPackSituation(pack,req.body?.creator_usage,req.body?.creator_attestation===true,req.body?.creator_track_usages);
     if(issue) return res.status(422).json({success:false,...issue});
     const filter={_id:pack._id, moderationHidden:{$ne:true}, rejectionForfeitedAt:{$exists:false}};
-    const result=await packsCollection.updateOne(filter,{$set:{creator_usage:pack.creator_usage,creator_attestation:true,pack_destination:creatorPackPolicy.CREATOR,updatedAt:new Date().toISOString()}});
+    const result=await packsCollection.updateOne(filter,{$set:{creator_usage:pack.creator_usage,creator_attestation:true,pack_destination:creatorPackPolicy.CREATOR,...(req.body?.creator_track_usages!==undefined?{creator_track_usages:creatorPackPolicy.catalogueTrackUsages(pack)}:{}),updatedAt:new Date().toISOString()}});
     if(!result.matchedCount)return res.status(409).json({success:false,message:"Le pack a changé. Actualise la page."});
-    return res.json({success:true,creator_usage:pack.creator_usage,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
+    return res.json({success:true,creator_usage:pack.creator_usage,creator_track_usages:creatorPackPolicy.catalogueTrackUsages(pack),creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
   } catch(error){ return res.status(500).json({success:false,message:"Impossible de modifier la situation."}); }
 });
 app.patch("/api/creator/packs/:id/preview", async (req, res) => {
@@ -5564,7 +5564,7 @@ app.get("/api/packs", async (req, res) => {
         );
 
     if (req.query?.surface === "creator_explorer" || (req.query?.surface === "creator_home" && creatorCatalogueFilter())) {
-      const filtered = visiblePacks.filter(creatorPackPolicy.isCreatorCataloguePack).map(({_id,...pack})=>({...enrichPublicCataloguePack(pack,catalogueContext),creator_usages:creatorPackPolicy.catalogueUsageIds(pack)}));
+      const filtered = visiblePacks.filter(creatorPackPolicy.isCreatorCataloguePack).map(({_id,...pack})=>({...enrichPublicCataloguePack(pack,catalogueContext),creator_track_usages:creatorPackPolicy.catalogueTrackUsages(pack),creator_usages:creatorPackPolicy.catalogueUsageIds(pack)}));
       return res.json({packs:await mediaSafety.catalogue(req,filtered),creatorUsages:creatorPackPolicy.USAGES});
     }
     res.json(

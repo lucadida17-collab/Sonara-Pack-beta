@@ -101,6 +101,13 @@
   explorer.append(top, notice, shortcuts, back, status, categoryTitle, cards, catalogue);
   categoryTitle.hidden = cards.hidden = catalogue.hidden = true;
 
+  const matchesSituation = (pack, id) => pack.creator_usage === id || (Array.isArray(pack.creator_usages) && pack.creator_usages.includes(id));
+  function explorerPackLink(pack, usage) {
+    if (pack.creator_usage === usage) return pack;
+    const match = (pack.creator_track_usages || []).find(item => item.usage === usage && (pack.tracks || []).some(track => String(track.id) === item.trackId));
+    if (!match) return pack;
+    return { ...pack, packLink: "/app/pages/catalog/pack.html?id="+encodeURIComponent(pack.id)+"&trackId="+encodeURIComponent(match.trackId)+"&situation="+encodeURIComponent(usage) };
+  }
   async function load() {
     const response = await fetch(API_URL + "/api/packs?surface=creator_explorer", { cache: "no-store" });
     if (!response.ok) throw new Error("Catalogue indisponible");
@@ -160,7 +167,7 @@
     for (const [id, [icon, description, tone]] of choices) {
       const button = el("button", "creator-explorer-card tone-" + tone);
       button.type = "button";
-      const count = packs.filter(pack => pack.creator_usage === id).length;
+      const count = packs.filter(pack => matchesSituation(pack, id)).length;
       const art = el("img", "creator-explorer-category-art");
       art.alt = "";
       art.src = "/assets/image/explorer/" + tone + ".jpg";
@@ -193,7 +200,7 @@
       categoryTitle.textContent = chosenFormat ? "Catégories pour " + shortcutButtons.get(chosenFormat).querySelector("strong").textContent : "Toutes les catégories";
       results.replaceChildren();
       if (!selection) return;
-      const filtered = packs.filter(pack => pack.creator_usage === selection);
+      const filtered = packs.filter(pack => matchesSituation(pack, selection)).map(pack => explorerPackLink(pack, selection));
       resultTitle.textContent = "Packs disponibles · " + creatorUsages[selection];
       resultStatus.textContent = filtered.length ? filtered.length + (filtered.length === 1 ? " pack" : " packs") : "Pas encore de pack pour cette sélection. D’autres arriveront après validation.";
       if (filtered.length) renderSectionCards(results, { kind: "packs", items: filtered }, { limit: Infinity });

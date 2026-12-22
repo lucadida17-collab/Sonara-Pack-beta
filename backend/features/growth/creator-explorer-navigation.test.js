@@ -80,6 +80,6 @@ test("le titre Explorer et la version du script sont cohérents sur le site publ
   });
   assert.equal(title, "Explorer · Version bêta");
   for (const page of ["home.html", "app/pages/catalog/artist.html", "app/pages/catalog/library.html", "app/pages/catalog/pack.html", "app/pages/creator/dashboard.html", "app/pages/user/library/index.html"]) {
-    assert.match(read(page), /creator-explorer\.js\?v=explorer-main-nav-2/);
+    assert.match(read(page), /creator-explorer\.js\?v=pack-track-situations-v2/);
   }
 });

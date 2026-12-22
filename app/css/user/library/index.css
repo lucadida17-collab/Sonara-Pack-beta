@@ -3804,8 +3804,8 @@ body.library.has-library-cover::before {
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
-  opacity: .55;
-  filter: blur(9px) brightness(.80);
+  opacity: .75;
+  filter: blur(3px) brightness(.80);
 }
 
 body.library.has-library-cover::after {
@@ -3855,4 +3855,97 @@ body.library.has-library-cover > .desktop-shell {
     text-align: start;
     overflow-wrap: anywhere;
   }
+}
+
+
+/* Bibliothèque : les titres, chiffres et actions suivent la largeur réelle. */
+@media (width < 900px) {
+  body.library .library-overview {
+    width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box;
+    padding-inline: clamp(10px, 4vw, 18px);
+  }
+  body.library .library-overview :is(.library-overview-heading,.library-overview-section-heading) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) max-content;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    gap: clamp(5px,2vw,12px);
+  }
+  body.library .library-overview .library-overview-title-action {
+    display:block; min-width:0; width:100%; text-align:left; padding: 0; container-type:inline-size;
+  }
+  body.library .library-overview :is(.library-overview-main-title,.library-overview-heading h1) {
+    font-size: clamp(15px,calc(15vw - 33px),23px);
+    line-height:1.13;
+    letter-spacing:-.03em;
+    white-space:nowrap;
+    overflow:visible;
+    max-width:100%;
+  }
+  body.library .library-overview .library-overview-section-heading > div {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:baseline;
+    min-width:0;
+    container-type:inline-size;
+    column-gap:clamp(4px,1.3vw,9px);
+    row-gap:2px;
+  }
+  body.library .library-overview .library-overview-section-heading h2 {
+    flex:0 1 auto;
+    min-width:0;
+    font-size:clamp(15px,calc(14vw - 30px),22px);
+    letter-spacing:-.025em;
+    line-height:1.14;
+    white-space:nowrap;
+  }
+  body.library .library-overview .library-overview-section-heading > div > span {
+    flex:0 0 auto; font-size:clamp(9px,2.7vw,12px); white-space:nowrap;
+  }
+  body.library .library-overview :is(.library-overview-all,.library-overview-section-heading button) {
+    min-width:0;
+    min-height:44px;
+    display:inline-flex;
+    flex-wrap:nowrap;
+    align-items:center;
+    justify-content:flex-end;
+    white-space:nowrap;
+    font-size:clamp(11px,calc(5vw - 6px),13px);
+    font-weight:700;
+    line-height:1.1;
+    gap:clamp(3px,1.3vw,7px);
+    padding:4px 3px;
+  }
+  body.library .library-overview :is(.library-overview-all,.library-overview-section-heading button) span { white-space:nowrap; flex-shrink:0; }
+  body.library .library-overview :is(.library-overview-all,.library-overview-section-heading button) span:last-child { font-size:clamp(15px,4.8vw,20px); }
+  body.library .library-downloads-heading h1 { font-size:clamp(19px,calc(12vw - 20px),23px); line-height:1.15; overflow-wrap:anywhere; }
+  body.library :is(.library-home-pack-grid,.library-choice-pack-grid,.pack-page .pack-grid) {
+    grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(8px,3vw,16px);
+    min-width:0; width:100%; max-width:100%;
+  }
+  body.library :is(.library-preview-pack,.pack-page .pack-card) { min-width:0; max-width:100%; box-sizing:border-box; }
+  body.library .library-preview-pack-info { min-width:0; max-width:100%; }
+  body.library .library-preview-pack-info strong,
+  body.library .pack-page .pack-card h3 {
+    font-size:clamp(15px,calc(10vw - 17px),19px);
+    line-height:1.2; white-space:normal; overflow-wrap:anywhere;
+  }
+  body.library .library-preview-pack-info small {
+    font-size:clamp(11px,calc(5vw - 5px),13px);
+    line-height:1.2; white-space:normal; overflow-wrap:anywhere;
+  }
+}
+@media (width < 350px) {
+  body.library .dynamic-header { padding-inline:10px; gap:7px; }
+  body.library .dynamic-header-profile { min-width:0; flex:1 1 auto; margin-inline:0; gap:6px; }
+  body.library .dynamic-header-profile > .dynamic-header-avatar { width:32px;height:32px;margin-inline:0; }
+  body.library .dynamic-header #dynamicHeaderTitle { font-size:clamp(15px,5.3vw,20px); min-width:0; max-width:100%; overflow-wrap:anywhere; }
+  body.library .dynamic-header-actions { flex:0 0 auto; }
+}
+
+/* Taille Sonara d'origine si l'espace est suffisant, sinon réduction selon la colonne disponible. */
+@media (width < 900px) {
+  body.library .library-overview .library-overview-title-action .library-overview-main-title { font-size:clamp(15px,10.5cqi,23px); }
+  body.library .library-overview .library-overview-section-heading h2 { font-size:clamp(15px,10.5cqi,22px); }
 }

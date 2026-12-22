@@ -45,17 +45,37 @@ function isCreatorCataloguePack(pack) {
     pack.pack_destination === CREATOR && !publicationIssue(pack);
 }
 
-function catalogueUsageIds(pack) {
-  return validUsage(pack?.creator_usage) ? [pack.creator_usage] : [];
+
+function catalogueTrackUsages(pack) {
+  const available = new Set((Array.isArray(pack?.tracks) ? pack.tracks : []).map(t => String(t.id ?? "")));
+  const seen = new Set();
+  return (Array.isArray(pack?.creator_track_usages) ? pack.creator_track_usages : []).filter(item => {
+    const id = typeof item?.trackId === "string" ? item.trackId : "";
+    if (!id || !available.has(id) || seen.has(id) || !validUsage(item.usage)) return false;
+    seen.add(id);
+    return true;
+  }).map(item => ({ trackId: item.trackId, usage: item.usage }));
 }
-function setPackSituation(pack, usage, attestation) {
-  if (!validUsage(usage)) return { code:"PACK_CREATOR_USAGE_INVALID", message:"Choisis une situation valide." };
+function catalogueUsageIds(pack) {
+  if (!validUsage(pack?.creator_usage)) return [];
+  return [...new Set([pack.creator_usage, ...catalogueTrackUsages(pack).map(item => item.usage)])];
+}
+function setPackSituation(pack, usage, attestation, trackUsages) {
+  if (!validUsage(usage)) return { code:"PACK_CREATOR_USAGE_INVALID", message:"Choisis une situation valide pour le pack." };
   const candidate = {...pack, creator_usage: usage, creator_attestation: attestation === true};
   const issue = publicationIssue(candidate);
   if (issue) return issue;
+  if (trackUsages !== undefined) {
+    if (!Array.isArray(trackUsages) || trackUsages.length > (pack.tracks || []).length ||
+        catalogueTrackUsages({...pack, creator_track_usages: trackUsages}).length !== trackUsages.length) {
+      return {code:"PACK_TRACK_USAGE_INVALID",message:"Une situation de track est invalide. Actualise le pack et réessaie."};
+    }
+    candidate.creator_track_usages = catalogueTrackUsages({...pack, creator_track_usages: trackUsages});
+  }
   pack.creator_usage = usage;
   pack.creator_attestation = true;
   pack.pack_destination = CREATOR;
+  if (trackUsages !== undefined) pack.creator_track_usages = candidate.creator_track_usages;
   return null;
 }
-module.exports = { USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, setPackSituation };
+module.exports = { USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, catalogueTrackUsages, setPackSituation };
