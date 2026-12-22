@@ -917,10 +917,14 @@ registerAutoPlaylistRoutes(app, {
   appendAcquisitionHistory,
 });
 
+const creatorPackPolicy = require("./backend/features/moderation/creator-pack-policy");
+const creatorCatalogueFilter = () => String(process.env.SONARA_CREATOR_CATALOGUE || "").trim().toLowerCase() === "true";
+const isAudioCreatorCandidate = pack => String(pack?.contentType || "audio").toLowerCase() === "audio";
 registerOrganicVisibility({
   app,
   environment: "main",
   commercialPolicy,
+  creatorCatalogueFilter,
   getPublicPacks: async () => {
     const [approvedPacks, catalogueContext] = await Promise.all([
       packsCollection
@@ -1508,6 +1512,11 @@ async function validatePendingPackRequest(req) {
     };
   }
 
+  if (isAudioCreatorCandidate(pack)) {
+    const issue = creatorPackPolicy.publicationIssue(pack);
+    if (issue) return { valid:false, status:422, ...issue };
+    pack.pack_destination = creatorPackPolicy.CREATOR;
+  }
   delete pack.description;
 
   const title = String(pack.title || "").trim();
@@ -4416,6 +4425,7 @@ async function buildCreatorPackOverview(accountId, artistIds = [accountId]) {
   const creatorPacks = packs.filter(
     (pack) =>
       creatorPackBelongsTo(pack, accountId) &&
+      !pack.rejectionForfeitedAt &&
       !isPackHiddenByModeration(pack) &&
       commercialPolicy.canAccessContentType(pack?.contentType),
   );
@@ -4556,11 +4566,26 @@ app.get("/api/creator/packs/:accountId", async (req, res) => {
 });
 
 // Pre-V1 — update preview metadata without resubmitting published audio.
+app.patch("/api/creator/packs/:id/situation", async (req,res)=>{
+  try {
+    const accountId=String(req.body?.accountId || "");
+    if (!accountId || String(req.sonaraIdentity?.accountId || "")!==accountId) return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
+    const pack=await packsCollection.findOne({id:String(req.params.id), moderationHidden:{$ne:true}, rejectionForfeitedAt:{$exists:false}});
+    if(!pack || !creatorPackBelongsTo(pack,accountId)) return res.status(404).json({success:false,message:"Pack introuvable."});
+    if(!isAudioCreatorCandidate(pack)) return res.status(422).json({success:false,message:"Cette situation est réservée aux packs musicaux."});
+    const issue=creatorPackPolicy.setTrackSituation(pack,req.body?.trackId,req.body?.creator_usage,req.body?.creator_attestation===true);
+    if(issue) return res.status(issue.code==="TRACK_NOT_FOUND"?404:422).json({success:false,...issue});
+    const filter={_id:pack._id, moderationHidden:{$ne:true}, rejectionForfeitedAt:{$exists:false}, "tracks.id":String(req.body?.trackId)};
+    const result=await packsCollection.updateOne(filter,{$set:{creator_usage:pack.creator_usage,creator_attestation:true,pack_destination:creatorPackPolicy.CREATOR,"tracks.$.creator_usage":req.body.creator_usage,updatedAt:new Date().toISOString()}});
+    if(!result.matchedCount)return res.status(409).json({success:false,message:"Le pack a changé. Actualise la page."});
+    return res.json({success:true,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
+  } catch(error){ return res.status(500).json({success:false,message:"Impossible de modifier la situation."}); }
+});
 app.patch("/api/creator/packs/:id/preview", async (req, res) => {
   try {
     const accountId = String(req.body?.accountId || "");
     if (!req.sonaraIdentity || req.sonaraIdentity.accountId !== accountId) return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
-    const pack = await packsCollection.findOne({id:String(req.params.id), moderationHidden:{$ne:true}});
+    const pack = await packsCollection.findOne({id:String(req.params.id), moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}});
     if (!pack || !creatorPackBelongsTo(pack, accountId)) return res.status(404).json({success:false,message:"Pack introuvable."});
     if (String(pack.contentType || "audio").toLowerCase() !== "audio") return res.status(400).json({success:false,message:"Ce pack n'est pas audio."});
     const tracks = Array.isArray(pack.tracks) ? pack.tracks : [];
@@ -4587,25 +4612,55 @@ app.patch("/api/creator/packs/:id/preview", async (req, res) => {
   }
 });
 
+const { creatorPreviewEdge } = require("./backend/security/creator-preview-edge");
 app.post("/api/creator/packs/:id/preview-listen", async (req,res) => {
-  const workspace = createPreviewWorkspace();
+  let workspace;
   try {
     const accountId = String(req.body?.accountId || "");
     if (!req.sonaraIdentity || req.sonaraIdentity.accountId !== accountId) return res.status(403).json({success:false});
-    const pack = await packsCollection.findOne({id:String(req.params.id),moderationHidden:{$ne:true}});
+    const pack = await packsCollection.findOne({id:String(req.params.id), moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}});
     if (!pack || !creatorPackBelongsTo(pack,accountId)) return res.status(404).json({success:false});
     const track = (pack.tracks||[]).find(t=>String(t.id)===String(req.body?.trackId));
     if (!track?.audioName) return res.status(404).json({success:false});
     const start = validatePreviewStart(req.body?.previewStart,track.audioDuration||track.duration);
-    await downloadPackR2File(track.audioName,workspace.inputPath);
-    await renderAudioPreview({inputPath:workspace.inputPath,outputPath:workspace.outputPath,start,duration:Math.min(30,Number(track.audioDuration||track.duration)||30)});
+    const duration=Math.min(30,Math.max(1,Number(track.audioDuration||track.duration)||30));
+    const source=normalizePackR2Key(track.audioName);
+    if(!source)return res.status(404).json({success:false,message:"Audio introuvable."});
+    let generated;
+    const generate=async()=>{
+      if(generated)return generated;
+      workspace=createPreviewWorkspace();
+      await downloadPackR2File(source,workspace.inputPath);
+      await renderAudioPreview({inputPath:workspace.inputPath,outputPath:workspace.outputPath,start,duration});
+      generated=workspace.outputPath;
+      return generated;
+    };
     res.setHeader("Cache-Control","private, no-store");
-    return res.sendFile(workspace.outputPath,error=>{workspace.cleanup();if(error&&!res.headersSent)res.status(500).end();});
+    if (req.body?.delivery === "worker") {
+      const signer=createMainPreviewSigner();
+      if(signer) {
+        try {
+          const delivery=await creatorPreviewEdge({
+            track,source,start,duration,sign:signer,
+            exists:async hash=>{
+              try {await r2.send(new HeadObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:"derived/previews-v2/"+hash+".mp3"}));return true;}
+              catch(err){if(err.$metadata?.httpStatusCode===404||["NotFound","NoSuchKey"].includes(err.name))return false;throw err;}
+            },
+            generate,
+            upload:(hash,file)=>uploadLocalFileToR2(file,"derived/previews-v2/"+hash+".mp3","audio/mpeg")
+          });
+          if(delivery){workspace?.cleanup();return res.json({success:true,...delivery});}
+        }catch(error){console.warn("[ARTIST PREVIEW] Worker indisponible, repli protégé.");}
+      }
+    }
+    const file=await generate();
+    return res.sendFile(file,error=>{workspace?.cleanup();if(error&&!res.headersSent)res.status(500).end();});
   } catch (err) {
-    workspace.cleanup();
+    workspace?.cleanup();
     return res.status(err instanceof RangeError?400:503).json({success:false,message:err instanceof RangeError?err.message:"Extrait d'écoute indisponible."});
   }
 });
+
 
 app.patch("/api/creator/packs/:id/license", async (req, res) => {
   try {
@@ -4777,7 +4832,7 @@ app.patch(
           .json({ success: false, message: "Pack introuvable." });
       }
 
-      if (isPackHiddenByModeration(pack)) {
+      if (isPackHiddenByModeration(pack) || pack.rejectionForfeitedAt) {
         return res
           .status(403)
           .json({
@@ -4834,6 +4889,10 @@ app.patch(
         }
       }
 
+      if (isAudioCreatorCandidate(pack) && typeof req.body?.title === "string") {
+        const issue=creatorPackPolicy.publicationIssue({...pack,title:req.body.title},{requireAttestation:false});
+        if(issue) return res.status(422).json({success:false,...issue});
+      }
       if (typeof req.body?.title === "string") {
         const title = req.body.title.trim();
         if (!title || title.length > 70) {
@@ -5127,7 +5186,7 @@ app.post("/api/creator/packs/bulk", async (req, res) => {
       .find({ id: { $in: packIds } })
       .toArray();
     const owned = packs.filter((pack) => creatorPackBelongsTo(pack, accountId));
-    if (owned.some(isPackHiddenByModeration)) {
+    if (owned.some(pack=>isPackHiddenByModeration(pack)||pack.rejectionForfeitedAt)) {
       return res
         .status(403)
         .json({
@@ -5188,6 +5247,10 @@ app.post("/api/creator/packs/bulk", async (req, res) => {
     }
 
     if (action === "publish" || action === "republish") {
+      for(const pack of owned.filter(isAudioCreatorCandidate)){
+        const issue=creatorPackPolicy.publicationIssue(pack);
+        if(issue)return res.status(422).json({success:false,...issue,packId:pack.id});
+      }
       const invalidStatus = owned.some(
         (pack) =>
           !["draft", "rejected"].includes(
@@ -5499,6 +5562,10 @@ app.get("/api/packs", async (req, res) => {
             String(pack?.contentType || "audio").toLowerCase() === "audio",
         );
 
+    if (req.query?.surface === "creator_explorer" || (req.query?.surface === "creator_home" && creatorCatalogueFilter())) {
+      const filtered = visiblePacks.filter(creatorPackPolicy.isCreatorCataloguePack).map(({_id,...pack})=>({...enrichPublicCataloguePack(pack,catalogueContext),creator_usages:creatorPackPolicy.catalogueUsageIds(pack)}));
+      return res.json({packs:await mediaSafety.catalogue(req,filtered),creatorUsages:creatorPackPolicy.USAGES});
+    }
     res.json(
       await mediaSafety.catalogue(
         req,
@@ -7162,6 +7229,13 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       status === "approved"
         ? await packsCollection.findOne({ id: packId })
         : null;
+    if(status==="approved" && existingPack){
+      if(existingPack.rejectionForfeitedAt)return res.status(409).json({success:false,message:"Cette décision a été abandonnée."});
+      if(isAudioCreatorCandidate(existingPack) && (creatorCatalogueFilter() || existingPack.pack_destination!=null)){
+        const issue=creatorPackPolicy.publicationIssue(existingPack);
+        if(issue)return res.status(422).json({success:false,...issue});
+      }
+    }
     const result = await packsCollection.findOneAndUpdate(
       { id: packId },
       {
@@ -7475,6 +7549,11 @@ app.post("/api/support/tickets", async (req, res) => {
       });
     }
 
+    if (String(category)==="creator_pack_format") {
+      if(!req.sonaraIdentity || String(accountId)!==req.sonaraIdentity.accountId) return res.status(403).json({success:false,message:"Compte déclarant invalide."});
+      const pack=await packsCollection.findOne({id:String(packId).trim(),status:"approved",moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}});
+      if(!pack)return res.status(400).json({success:false,message:"Indique la référence d’un pack publié."});
+    }
     let rightsIncident = null;
     if (String(category) === "rights_incident") {
       if (
@@ -7559,6 +7638,7 @@ app.post("/api/support/tickets", async (req, res) => {
       email: String(email).trim().toLowerCase(),
       role: String(role),
       category: String(category),
+      ...(String(category)==="creator_pack_format"?{packId:String(packId).trim(),reportReason:creatorPackPolicy.REPORT_LABEL}:{}),
       subject: String(subject).trim(),
       message: String(message).trim(),
       incidentId: rightsIncident?.incidentId || null,
@@ -8176,6 +8256,7 @@ app.post("/api/appeals", async (req, res) => {
           success: false,
           message: "Décision introuvable pour ce compte.",
         });
+    if(existing.appealDeclinedAt)return res.status(409).json({success:false,message:"La contestation a été abandonnée."});
     if (existing.appealSubmitted === true)
       return res
         .status(409)
@@ -8195,7 +8276,7 @@ app.post("/api/appeals", async (req, res) => {
     });
 
     const result = await moderationAppealsCollection.findOneAndUpdate(
-      { id: existing.id, accountId, appealSubmitted: { $ne: true } },
+      { id: existing.id, accountId, appealSubmitted: { $ne: true }, appealDeclinedAt: {$exists:false} },
       {
         $set: {
           appealId,
@@ -8247,6 +8328,27 @@ app.post("/api/appeals", async (req, res) => {
   }
 });
 
+app.post(["/api/appeals/:id/decline-pack","/api/creator/packs/:id/decline-rejection"],async (req,res)=>{
+  try {
+    const accountId=String(req.body?.accountId||"");
+    if(!accountId || String(req.sonaraIdentity?.accountId||"")!==accountId) return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
+    const id=String(req.params.id);
+    const item=req.path.endsWith("/decline-rejection")
+      ? await moderationAppealsCollection.findOne({accountId,resourceId:id,decisionType:"pack_rejection"},{sort:{createdAt:-1}})
+      : await moderationAppealsCollection.findOne({accountId,$or:[{id},{appealId:id}],decisionType:"pack_rejection"});
+    if(!item)return res.status(404).json({success:false,message:"Décision introuvable."});
+    if(item.appealSubmitted===true || item.active===true)return res.status(409).json({success:false,message:"Une contestation est déjà en cours."});
+    const pack=await packsCollection.findOne({id:String(item.resourceId),status:"rejected"});
+    if(!pack || !creatorPackBelongsTo(pack,accountId) || Date.parse(item.createdAt||0)<Date.parse(pack.moderatedAt||0)) return res.status(409).json({success:false,message:"Cette décision n’est plus applicable."});
+    const now=new Date().toISOString();
+    const claim=await moderationAppealsCollection.updateOne({_id:item._id,appealSubmitted:{$ne:true},active:{$ne:true}},{$set:{status:"declined",appealDeclinedAt:item.appealDeclinedAt||now,initialNoticeRead:true,updatedAt:now}});
+    if(!claim.matchedCount)return res.status(409).json({success:false,message:"Une contestation est déjà en cours."});
+    const archive=await packsCollection.updateOne({_id:pack._id,status:"rejected",moderatedAt:pack.moderatedAt},{$set:{rejectionForfeitedAt:pack.rejectionForfeitedAt||now}});
+    if(!archive.matchedCount)return res.status(409).json({success:false,message:"Cette décision n’est plus applicable."});
+    await founderNotificationsCollection.deleteMany({$or:[{entityId:pack.id},{packId:pack.id},{"metadata.entityId":pack.id}]});
+    return res.json({success:true,archived:true});
+  }catch(error){return res.status(500).json({success:false,message:"Impossible d’archiver cette décision."});}
+});
 app.post("/api/appeals/:id/forfeit", async (req, res) => {
   try {
     const accountId = String(req.body?.accountId || "").trim();
@@ -8720,7 +8822,7 @@ app.get(
   requireFounderKey,
   async (_req, res) => {
     const items = await packsCollection
-      .find({ status: "pending" })
+      .find({ status: "pending", rejectionForfeitedAt: {$exists:false} })
       .sort({ createdAt: -1 })
       .toArray();
 

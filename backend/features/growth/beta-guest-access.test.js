@@ -20,7 +20,7 @@ test("le bouton bêta affiche les limites avant d'ouvrir l'accueil de découvert
   assert.match(guest, /ni télécharger ni publier de pack/);
   assert.match(guest, /fraude ou de signalement/);
   assert.match(guest, /système de licences/);
-  assert.match(guest, /s’inspire de l’ancien Sonara Pack/);
+  assert.match(guest, /explorer le catalogue sans compte/);
   assert.match(guest, /href="\/app\/pages\/growth\/beta-guest\.html#accueil">Explorer Sonara Pack/);
   assert.match(guest, /Le mode bêta sera retiré au lancement de la V1 officielle/);
   assert.doesNotMatch(guest, /<form|data-role|api\/downloads/);

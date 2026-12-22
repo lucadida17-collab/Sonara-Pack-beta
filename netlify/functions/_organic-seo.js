@@ -472,14 +472,17 @@ function renderCollectionPage(
         <div class="public-catalog-list">${renderCards(remaining)}</div>
       </details>`
     : "";
+  const groupedPacks = isCatalogRoot && collection.creatorUsages ? Object.entries(collection.creatorUsages)
+    .map(([id, label]) => ({ label, items: rows.filter(pack => (pack.creator_usages || [pack.creator_usage]).includes(id)) }))
+    .filter(group => group.items.length)
+    .map(group => `<section class="public-catalog-section"><h2>${escapeHtml(group.label)}</h2><div class="public-catalog-list">${renderCards(group.items)}</div></section>`).join("") : null;
   const markup = `<article class="public-catalog-collection${isCatalogRoot ? " public-catalog-collection-root" : ""}">
     <p class="public-catalog-eyebrow">Catalogue public Sonara</p>
     <h1 class="public-catalog-title" data-user-content>${escapeHtml(collection.label)}</h1>
     <p class="public-catalog-collection-description" data-user-content>${escapeHtml(description)}</p>
     <p class="public-catalog-collection-count">${escapeHtml(countLabel(rows.length))}</p>
     ${searchIntentIntro}
-    <div class="public-catalog-list" id="packs">${firstCards}</div>
-    ${morePacks}
+    ${groupedPacks !== null ? `<div id="packs">${groupedPacks}</div>` : `<div class="public-catalog-list" id="packs">${firstCards}</div>${morePacks}`}
     ${promoGallery}
     <div class="public-catalog-actions">${isCatalogRoot
       ? '<a class="public-catalog-action primary" href="/app/pages/auth/inscription.html">Se connecter ou créer un compte</a>'

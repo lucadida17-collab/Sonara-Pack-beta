@@ -320,4 +320,4 @@ function createPrivateMedia({
   }
   return {catalogue,mount,findTrack,purchased};
 }
-module.exports={createPrivateMedia,normalizedKey,isApproved,purchased,findAudioByKey,isPublicImageKey,publicPackMetadata};
+module.exports={createPrivateMedia,normalizedKey,isApproved,purchased,findAudioByKey,isPublicImageKey,publicPackMetadata,preparedPreviewKey};

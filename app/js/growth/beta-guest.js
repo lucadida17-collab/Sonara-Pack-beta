@@ -17,7 +17,7 @@
 
   async function loadDemo() {
     const { local, origin } = guestApi(window.location);
-    const cards = [byId("beta-home-demo"), byId("beta-demo")];
+    const cards = [byId("beta-demo")];
     const notes = [...document.querySelectorAll("[data-beta-demo-status]")];
     const message = value => notes.forEach(note => { note.textContent = value; note.hidden = !value; });
     const mount = (demo, audioUrl, fullUrl = "", previewFallback = false) => {
@@ -40,7 +40,7 @@
         player.src = full ? fullUrl : audioUrl;
         card.hidden = false;
       }
-      message("");
+      message(previewFallback ? "La Bibliothèque de démonstration est temporairement indisponible." : "");
       const note = byId("beta-library-listening-note");
       note.textContent = fullUrl
         ? "L’écoute intégrale se met en pause si vous quittez la Bibliothèque, changez d’onglet ou verrouillez l’écran."
@@ -77,7 +77,7 @@
 
   function activeView(fragment) {
     const view = fragment.slice(1);
-    return ["accueil", "creer", "bibliotheque"].includes(view) ? view : "accueil";
+    return ["accueil", "explorer", "artistes", "creer", "bibliotheque"].includes(view) ? view : "accueil";
   }
 
   if (typeof module !== "undefined" && module.exports) {
@@ -86,7 +86,8 @@
   }
 
   const byId = id => document.getElementById(id);
-  const labels = { accueil:"Accueil", creer:"Créer", bibliotheque:"Bibliothèque" };
+  window.SonaraBetaGuest = {guestApi};
+  const labels = { accueil:"Accueil", explorer:"Explorer", artistes:"Artistes", creer:"Créer", bibliotheque:"Bibliothèque" };
   let shown = "";
 
   document.addEventListener("play", event => {

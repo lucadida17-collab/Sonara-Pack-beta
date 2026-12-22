@@ -345,6 +345,34 @@ const SonaraModeration = (() => {
         });
 
         card.append(note, contest, form);
+        if (String(item.decisionType || "").toLowerCase() === "pack_rejection") {
+          const decline = document.createElement("button");
+          decline.type = "button";
+          decline.className = "sonara-decision-primary";
+          decline.style.cssText = "background:transparent;border:1px solid rgba(255,255,255,.35);color:inherit";
+          decline.textContent = "Ne pas contester";
+          decline.addEventListener("click", async () => {
+            if (decline.dataset.confirm !== "true") {
+              decline.dataset.confirm = "true";
+              decline.textContent = "Confirmer le retrait du pack";
+              note.textContent = "Le pack sera retiré de Mes packs et de la modération. Vous renoncez à contester ce refus.";
+              return;
+            }
+            decline.disabled = contest.disabled = true;
+            close.disabled = true;
+            try {
+              const response = await fetch(API_URL + "/api/appeals/" + encodeURIComponent(item.appealId || item.id) + "/decline-pack", {
+                method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({accountId})
+              });
+              if (!response.ok) throw new Error((await response.json()).message || "Retrait impossible.");
+              overlay.remove(); resolve({closed:true,contested:false,archived:true});
+              if (location.pathname.includes("/creator/packs/")) location.reload();
+            } catch (e) {
+              note.textContent=e.message; decline.disabled=contest.disabled=close.disabled=false;
+            }
+          });
+          card.append(decline);
+        }
       }
 
       overlay.appendChild(card);

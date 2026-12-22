@@ -1215,11 +1215,14 @@ function buildSeoFacetReadiness(packs = []) {
   return result;
 }
 
+const creatorCataloguePolicy = require("../moderation/creator-pack-policy");
+
 function registerOrganicVisibility({
   app,
   environment,
   commercialPolicy,
   getPublicPacks,
+  creatorCatalogueFilter = () => false,
   findAccount,
   requireFounderKey,
   db = null,
@@ -1236,6 +1239,10 @@ function registerOrganicVisibility({
   async function visiblePacks() {
     const packs = await getPublicPacks();
     return Array.isArray(packs) ? packs : [];
+  }
+  async function creatorDiscoveryPacks() {
+    const packs = await visiblePacks();
+    return creatorCatalogueFilter() ? packs.filter(creatorCataloguePolicy.isCreatorCataloguePack) : packs;
   }
 
   const { createBetaDemoStore, registerBetaDemo } = require("./beta-demo");
@@ -1607,7 +1614,8 @@ function registerOrganicVisibility({
 
   app.get("/api/public/catalog/index", async (req, res) => {
     try {
-      const packs = await visiblePacks();
+      const strictCreatorCatalogue = creatorCatalogueFilter();
+      const packs = await creatorDiscoveryPacks();
       const readiness = buildSeoFacetReadiness(packs);
       const ordered = packs
         .slice()
@@ -1618,9 +1626,10 @@ function registerOrganicVisibility({
         catalog: {
           label: "Musique pour vidéos, créateurs, films et jeux",
           description: "Découvrez de la musique sous licence pour création de contenu, montage vidéo, YouTube, films, jeux vidéo, réseaux sociaux et projets créatifs sur Sonara Pack.",
-          canonicalUrl: `${normalizedPublicOrigin}/catalog`
+          canonicalUrl: `${normalizedPublicOrigin}/catalog`,
+          ...(strictCreatorCatalogue ? { creatorUsages: creatorCataloguePolicy.USAGES } : {})
         },
-        packs: ordered.map((pack) => publicPackForRequest(req, pack, readiness))
+        packs: ordered.map((pack) => ({ ...publicPackForRequest(req, pack, readiness), ...(strictCreatorCatalogue ? { creator_usage: pack.creator_usage, creator_usages: creatorCataloguePolicy.catalogueUsageIds(pack) } : {}) }))
       });
     } catch (error) {
       console.error("Public catalog index impossible :", error);
@@ -1798,7 +1807,7 @@ function registerOrganicVisibility({
       if (!["category", "genre", "mood", "usage"].includes(type)) {
         return res.status(404).json({ success: false, message: "Page catalogue introuvable." });
       }
-      const packs = await visiblePacks();
+      const packs = await creatorDiscoveryPacks();
       const readiness = buildSeoFacetReadiness(packs);
       const collection = facetCollections(readiness)[type] || [];
       const facet = collection.find((entry) => entry.eligible === true && entry.slug === text(req.params.slug, 120));

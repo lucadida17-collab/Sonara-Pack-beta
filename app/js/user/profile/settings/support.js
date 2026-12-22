@@ -273,6 +273,7 @@ function renderSupportForm(initialCategory = "") {
                 <option value="pack">Pack</option>
                 <option value="artist">Artiste</option>
                 <option value="security">Sécurité / fraude</option>
+                <option value="creator_pack_format">Contient un tag vocal / Format Type Beat non adapté aux créateurs vidéo</option>
                 <option value="other">Autre</option>
               </select>
               <i data-lucide="chevron-down"></i>
@@ -280,6 +281,10 @@ function renderSupportForm(initialCategory = "") {
             <p class="support-field-message" data-for="category"></p>
           </div>
 
+          <div class="support-field creator-pack-report" hidden>
+            <label for="support-report-pack">Référence du pack</label>
+            <input id="support-report-pack" class="support-input" maxlength="180" placeholder="Identifiant indiqué dans le lien du pack">
+          </div>
           <div class="support-field">
             <label for="support-subject">Objet</label>
             <input id="support-subject" class="support-input support-subject-input" type="text" maxlength="100" placeholder="Résumez votre problème" required>
@@ -314,6 +319,8 @@ function renderSupportForm(initialCategory = "") {
 
   const form = document.querySelector(".support-form");
   const categoryInput = document.querySelector(".support-category-input");
+  const reportPack = document.querySelector("#support-report-pack");
+  categoryInput.addEventListener("change", () => { reportPack.closest(".creator-pack-report").hidden = categoryInput.value !== "creator_pack_format"; });
   const subjectInput = document.querySelector(".support-subject-input");
   const messageInput = document.querySelector(".support-message-input");
   const submitButton = document.querySelector(".support-submit-button");
@@ -377,6 +384,7 @@ function renderSupportForm(initialCategory = "") {
       email: profile.mail || profile.email || "",
       role: profile.role || "user",
       category: categoryInput.value,
+      ...(categoryInput.value === "creator_pack_format" ? { packId: reportPack.value.trim() } : {}),
       subject: subjectInput.value.trim(),
       message: messageInput.value.trim()
     };

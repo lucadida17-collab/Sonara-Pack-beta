@@ -1113,10 +1113,10 @@ Choisis comment tu veux utiliser la plateforme.
       <span class="pre-v1-commercial-notice-eyebrow">Notice d’avertissement</span>
       <h2 id="beta-entrance-title">Essayez Sonara Pack sans inscription</h2>
       <div id="beta-entrance-description" class="pre-v1-commercial-notice-copy">
-        <p><strong>Ce que vous allez voir.</strong> L’Accueil et la Bibliothèque sont des aperçus simplifiés, avec un seul pack du catalogue de Sonara Pack.</p>
-        <p><strong>Ce que vous pouvez essayer.</strong> L’espace « Créer » est une simulation. Sur la vraie plateforme, les artistes ont un tableau de bord et un système de licences. Ici, vous ne pouvez ni télécharger ni publier de pack.</p>
+        <p><strong>Ce que vous allez voir.</strong> Découvrez le catalogue réel de Sonara Pack, les extraits, Explorer et le parcours artiste sans inscription.</p>
+        <p><strong>Ce que vous pouvez essayer.</strong> L’espace « Créer » propose une simulation du tableau de bord et du système de licences. Ici, vous ne pouvez ni télécharger ni publier de pack.</p>
         <p><strong>Pour télécharger.</strong> Créez un compte ou connectez-vous. Votre compte permet de retrouver le téléchargement en cas de fraude ou de signalement.</p>
-        <p class="beta-welcome-history">Cette démo s’inspire de l’ancien Sonara Pack. Elle ne représente ni la plateforme actuelle ni son parcours d’inscription.</p>
+        <p class="beta-welcome-history">Vous pouvez explorer le catalogue sans compte. La Bibliothèque contient un morceau de démonstration.</p>
         <p>Le mode bêta sera retiré au lancement de la V1 officielle.</p>
       </div>
       <a class="login-btn beta-access-continue" href="/app/pages/growth/beta-guest.html#accueil">Explorer Sonara Pack</a>

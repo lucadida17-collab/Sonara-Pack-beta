@@ -236,6 +236,11 @@ function getCurrentPageTitle() {
     .replace(".html", "")
     .toLowerCase();
 
+  if (pageName === "home" && new URLSearchParams(location.search).get("vue") === "explorer" &&
+      /^(localhost|127\.0\.0\.1|192\.168\.|10\.)/.test(location.hostname)) {
+    return "Explorer · Version bêta";
+  }
+
   if (pageName === "dashboard") {
     const mode = new URLSearchParams(window.location.search).get("mode");
     return mode === "management"

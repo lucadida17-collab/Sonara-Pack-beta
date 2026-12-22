@@ -512,16 +512,18 @@ async function fetchHomeWithTimeout(url, timeoutMs, { optional = false } = {}) {
 async function loadHome() {
   // Autoplaylists are optional: their outage must never freeze the entire home.
   const [packResponse, playlistResponse] = await Promise.all([
-    fetchHomeWithTimeout(`${API_URL}/api/packs`, 15000),
+    fetchHomeWithTimeout(`${API_URL}/api/packs?surface=creator_home`, 15000),
     fetchHomeWithTimeout(`${API_URL}/api/auto-playlists`, 2500, { optional: true })
   ]);
 
-  const data = await packResponse.json();
+  const responseData = await packResponse.json();
+  const creatorUsages = responseData?.creatorUsages || null;
+  const data = creatorUsages ? responseData.packs : responseData;
 
   if (!packResponse.ok || !Array.isArray(data)) {
     throw new Error(
-      data?.message ||
-      data?.error ||
+      responseData?.message ||
+      responseData?.error ||
       "Catalogue Sonara indisponible."
     );
   }
@@ -550,11 +552,14 @@ async function loadHome() {
       )
     : [];
 
-  homeSections = applySingleAndPlaylistPresentation(
-    homeSections,
-    packs,
-    autoPlaylistPayload
-  );
+  if (creatorUsages) {
+    homeSections = Object.entries(creatorUsages).map(([id, title]) => ({
+      id: `usage:${id}`, kind: "discovery", title,
+      items: packs.filter(pack => (pack.creator_usages || [pack.creator_usage]).includes(id)),
+    })).filter(section => section.items.length);
+  } else {
+    homeSections = applySingleAndPlaylistPresentation(homeSections, packs, autoPlaylistPayload);
+  }
 
   const recentSection = createHomeRecentSection(packs);
   if (recentSection) {

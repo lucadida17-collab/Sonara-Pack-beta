@@ -956,6 +956,10 @@ function normalizeListeningBounds(track, duration) {
   return { listeningStart: start, listeningEnd: end };
 }
 
+const creatorPackPolicy = require("./backend/features/moderation/creator-pack-policy");
+const creatorCatalogueFilter = () => String(process.env.SONARA_CREATOR_CATALOGUE || "").trim().toLowerCase() === "true";
+const isAudioCreatorCandidate = pack => String(pack?.contentType || "audio").toLowerCase() === "audio";
+
 async function validatePendingPackRequest(req) {
   if (!req.body?.packData) {
     return {
@@ -984,6 +988,11 @@ async function validatePendingPackRequest(req) {
     };
   }
 
+  if (String(pack.contentType || "audio").toLowerCase() === "audio") {
+    const issue = creatorPackPolicy.publicationIssue(pack);
+    if (issue) return { valid: false, status: 422, ...issue };
+    pack.pack_destination = creatorPackPolicy.CREATOR;
+  }
   delete pack.description;
 
   const title = String(pack.title || "").trim();
@@ -1511,6 +1520,7 @@ registerOrganicVisibility({
   app,
   environment: "local",
   commercialPolicy,
+  creatorCatalogueFilter,
   getPublicPacks: async () => {
     const catalogueContext = buildLocalPublicCatalogueContext();
     return readJsonArray(packsPath)
@@ -4056,6 +4066,7 @@ async function buildCreatorPackOverviewLocal(
   const creatorPacks = packs.filter(
     (pack) =>
       creatorPackBelongsTo(pack, accountId) &&
+      !pack.rejectionForfeitedAt &&
       !isPackHiddenByModeration(pack) &&
       commercialPolicy.canAccessContentType(pack?.contentType),
   );
@@ -4165,6 +4176,73 @@ app.get("/api/creator/packs/:accountId", async (req, res) => {
 });
 
 // Durations are commercial offers, not separate legal licenses. Changes only affect future purchases.
+const { validatePreviewStart: validateLocalCreatorPreviewStart } = require("./backend/features/audio/preview-policy");
+function getLocalCreatorPreviewTrack(req) {
+  const accountId=String(req.body?.accountId || "");
+  if (!accountId || String(req.sonaraIdentity?.accountId || "") !== accountId)
+    return {error:403};
+  const packs=readJsonArray(packsPath);
+  const pack=packs.find(p => String(p.id)===String(req.params.id));
+  if(!pack || !creatorPackBelongsTo(pack,accountId) || isPackHiddenByModeration(pack) || pack.rejectionForfeitedAt || !isAudioCreatorCandidate(pack))return {error:404};
+  const track=(pack.tracks || []).find(t=>String(t.id)===String(req.body?.trackId));
+  if(!track)return {error:404};
+  return {packs,pack,track};
+}
+app.patch("/api/creator/packs/:id/preview",(req,res)=>{
+  try{
+    const {error,packs,pack,track}=getLocalCreatorPreviewTrack(req);
+    if(error)return res.status(error).json({success:false,message:"Morceau inaccessible."});
+    const mode=String(req.body?.previewMode||"");
+    if(!["auto","manual"].includes(mode))return res.status(400).json({success:false,message:"Mode invalide."});
+    if (mode==="manual") {
+      if(track.previewMode!=="manual") track.previewAutoStart=Number(track.previewStart)||0;
+      track.previewStart=validateLocalCreatorPreviewStart(req.body?.previewStart,track.audioDuration||track.duration);
+    } else track.previewStart=Math.max(0,Number(track.previewAutoStart??track.previewStart)||0);
+    track.previewChosenBy=mode==="manual"?"artist":"system";
+    track.previewMode=mode;
+    track.previewDuration=Math.min(30,Math.max(1,Number(track.audioDuration||track.duration)||30));
+    track.previewFadeIn=track.previewFadeOut=5;
+    track.previewUpdatedAt=pack.updatedAt=new Date().toISOString();
+    writeJsonArray(packsPath,packs);
+    return res.json({success:true,moderationRequired:false,preview:{id:track.id,previewMode:mode,previewStart:track.previewStart}});
+  }catch(e){return res.status(e instanceof RangeError?400:500).json({success:false,message:e instanceof RangeError?e.message:"Enregistrement impossible."});}
+});
+app.post("/api/creator/packs/:id/preview-listen",async(req,res)=>{
+  let workspace;
+  try {
+    const {error,track}=getLocalCreatorPreviewTrack(req);
+    if(error)return res.status(error).json({success:false,message:"Morceau inaccessible."});
+    const name=path.basename(String(track.audioName||""));
+    const root=path.resolve(__dirname,"uploads"), inputPath=path.resolve(root,name);
+    if(!name || !inputPath.startsWith(root+path.sep) || !fs.existsSync(inputPath))
+      return res.status(404).json({success:false,message:"Audio source introuvable."});
+    const start=validateLocalCreatorPreviewStart(req.body?.previewStart,track.audioDuration||track.duration);
+    workspace=createPreviewWorkspace();
+    await renderAudioPreview({inputPath,outputPath:workspace.outputPath,start,duration:Math.min(30,Number(track.audioDuration||track.duration)||30)});
+    res.setHeader("Cache-Control","private, no-store");
+    return res.sendFile(workspace.outputPath,error=>{workspace.cleanup();if(error&&!res.headersSent)res.status(500).end();});
+  }catch(e){workspace?.cleanup();return res.status(e instanceof RangeError?400:503).json({success:false,message:e instanceof RangeError?e.message:"Extrait indisponible."});}
+});
+app.patch("/api/creator/packs/:id/situation", (req, res) => {
+  try {
+    const accountId = String(req.body?.accountId || "");
+    if (!accountId || String(req.sonaraIdentity?.accountId || "") !== accountId)
+      return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
+    const packs = readJsonArray(packsPath);
+    const pack = packs.find(p => String(p.id) === String(req.params.id));
+    if (!pack || !creatorPackBelongsTo(pack,accountId) || isPackHiddenByModeration(pack) || pack.rejectionForfeitedAt)
+      return res.status(404).json({success:false,message:"Pack introuvable."});
+    if (!isAudioCreatorCandidate(pack)) return res.status(422).json({success:false,message:"Cette situation est réservée aux packs musicaux."});
+    const issue = creatorPackPolicy.setTrackSituation(pack, req.body?.trackId, req.body?.creator_usage, req.body?.creator_attestation === true);
+    if (issue) return res.status(issue.code === "TRACK_NOT_FOUND" ? 404 : 422).json({success:false,...issue});
+    pack.updatedAt = new Date().toISOString();
+    writeJsonArray(packsPath,packs);
+    return res.json({success:true,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)});
+  } catch(error) {
+    return res.status(500).json({success:false,message:"Impossible de modifier la situation."});
+  }
+});
+
 app.patch("/api/creator/packs/:id/license-duration", (req,res) => {
   try {
     const accountId=String(req.body?.accountId || "");
@@ -4475,7 +4553,7 @@ app.patch(
           .json({ success: false, message: "Pack introuvable." });
       }
 
-      if (isPackHiddenByModeration(packs[index])) {
+      if (isPackHiddenByModeration(packs[index]) || packs[index].rejectionForfeitedAt) {
         return res.status(403).json({
           success: false,
           message: "Ce pack est masqué par une décision de modération.",
@@ -4521,6 +4599,26 @@ app.patch(
             success: false,
             message: "La liste des sons ne correspond pas au pack.",
           });
+        }
+      }
+
+      if (isAudioCreatorCandidate(pack)) {
+        const usageSent = req.body?.creator_usage !== undefined;
+        const attestationSent = req.body?.creator_attestation !== undefined;
+        if (usageSent || attestationSent || typeof req.body?.title === "string") {
+          const candidate = { ...pack,
+            title: typeof req.body?.title === "string" ? req.body.title : pack.title,
+            ...(usageSent ? { creator_usage: req.body.creator_usage } : {}),
+            ...(attestationSent ? { creator_attestation: req.body.creator_attestation === "true" } : {})
+          };
+          const issue = creatorPackPolicy.publicationIssue(candidate, { requireAttestation: false });
+          if (issue) return res.status(422).json({ success: false, ...issue });
+          if (usageSent && candidate.creator_usage && !Object.hasOwn(creatorPackPolicy.USAGES, candidate.creator_usage)) {
+            return res.status(422).json({ success: false, code: "PACK_CREATOR_USAGE_INVALID", message: "Situation d’utilisation invalide." });
+          }
+          if (usageSent) pack.creator_usage = candidate.creator_usage;
+          if (attestationSent) pack.creator_attestation = candidate.creator_attestation;
+          if (usageSent && attestationSent && !creatorPackPolicy.publicationIssue(candidate)) pack.pack_destination = creatorPackPolicy.CREATOR;
         }
       }
 
@@ -4789,7 +4887,7 @@ app.post("/api/creator/packs/bulk", (req, res) => {
     const packs = readJsonArray(packsPath);
     const targets = packs.filter((pack) => packIds.includes(String(pack.id)));
 
-    if (targets.some(isPackHiddenByModeration)) {
+    if (targets.some(pack => isPackHiddenByModeration(pack) || pack.rejectionForfeitedAt)) {
       return res.status(403).json({
         success: false,
         message: "Un ou plusieurs packs sont masqués par la modération.",
@@ -4841,6 +4939,10 @@ app.post("/api/creator/packs/bulk", (req, res) => {
     }
 
     if (action === "publish" || action === "republish") {
+      for (const pack of targets.filter(isAudioCreatorCandidate)) {
+        const issue = creatorPackPolicy.publicationIssue(pack);
+        if (issue) return res.status(422).json({ success: false, ...issue, packId: pack.id });
+      }
       const invalidStatus = targets.some(
         (pack) =>
           !["draft", "rejected"].includes(
@@ -4864,6 +4966,7 @@ app.post("/api/creator/packs/bulk", (req, res) => {
       }
 
       targets.forEach((pack) => {
+        if (isAudioCreatorCandidate(pack)) pack.pack_destination = creatorPackPolicy.CREATOR;
         pack.status = "pending";
         pack.submissionType = action;
         pack.submittedAt = now;
@@ -5127,6 +5230,10 @@ app.get("/api/packs", async (req, res) => {
     )
     .map((pack) => enrichLocalPublicCataloguePack(pack, catalogueContext));
 
+  if (req.query?.surface === "creator_explorer" || (req.query?.surface === "creator_home" && creatorCatalogueFilter())) {
+    const filtered = approvedPacks.filter(creatorPackPolicy.isCreatorCataloguePack).map(pack => ({...pack,creator_usages:creatorPackPolicy.catalogueUsageIds(pack)}));
+    return res.json({ packs: await mediaSafety.catalogue(req, filtered), creatorUsages: creatorPackPolicy.USAGES });
+  }
   res.json(await mediaSafety.catalogue(req, approvedPacks));
 });
 
@@ -6948,6 +7055,10 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
     const licenseDecision = prepareLocalPublicationLicenseDecision(req, res, pack, status);
     if (!licenseDecision.ok) return;
     if (licenseDecision.review?.scope === "update") return await applyLocalLicenseProposalDecision(req, res, pack, status, licenseDecision.review);
+    if (status === "approved" && isAudioCreatorCandidate(pack) && (creatorCatalogueFilter() || pack.pack_destination != null)) {
+      const issue = creatorPackPolicy.publicationIssue(pack);
+      if (issue) return res.status(422).json({ success: false, ...issue });
+    }
     if (!localPublicationHasRequiredRightsReview(pack, licenseDecision, status)) {
       return res.status(409).json({ success: false, code: "RIGHTS_REVIEW_REQUIRED",
         message: "Les droits tiers ou la gestion Content ID nécessitent une revue humaine préalable." });
@@ -7366,6 +7477,13 @@ app.post("/api/support/tickets", async (req, res) => {
       });
     }
 
+    if (String(category) === "creator_pack_format") {
+      if (!req.sonaraIdentity || String(accountId) !== req.sonaraIdentity.accountId) {
+        return res.status(403).json({ success: false, message: "Compte déclarant invalide." });
+      }
+      const referencedPack = readJsonArray(packsPath).find(pack => String(pack.id) === String(packId).trim() && pack.status === "approved");
+      if (!referencedPack) return res.status(400).json({ success: false, message: "Indique la référence d’un pack publié." });
+    }
     const tickets = readJsonArray(supportTicketsPath);
     let rightsIncident = null;
     if (String(category) === "rights_incident") {
@@ -7446,6 +7564,7 @@ app.post("/api/support/tickets", async (req, res) => {
       email: String(email).trim().toLowerCase(),
       role: String(role),
       category: String(category),
+      ...(String(category) === "creator_pack_format" ? { packId: String(packId).trim(), reportReason: creatorPackPolicy.REPORT_LABEL } : {}),
       subject: String(subject).trim(),
       message: String(message).trim(),
       incidentId: rightsIncident?.incidentId || null,
@@ -8107,6 +8226,7 @@ function submitLocalModerationAppeal(body, res, verifiedBan = false) {
     return res.status(403).json({ success: false, message: "Utilisez la contestation depuis l’écran de connexion." });
   }
 
+  if (appeal.appealDeclinedAt) return res.status(409).json({success:false,message:"La contestation a été abandonnée."});
   if (appeal.appealSubmitted === true) {
     return res.status(409).json({
       success: false,
@@ -8147,6 +8267,35 @@ function submitLocalModerationAppeal(body, res, verifiedBan = false) {
     item: publicAppealRecord(appeal),
   });
 }
+
+// Explicit refusal of an appeal; retain pack and licence history, hide only operational surfaces.
+app.post(["/api/appeals/:id/decline-pack","/api/creator/packs/:id/decline-rejection"], (req, res) => {
+  try {
+    const accountId=String(req.body?.accountId || "");
+    if (!accountId || String(req.sonaraIdentity?.accountId || "") !== accountId)
+      return res.status(403).json({success:false,code:"ACCOUNT_FORBIDDEN"});
+    const appeals=readJsonArray(moderationAppealsPath);
+    const item=req.path.endsWith("/decline-rejection") ? appeals.filter(row=>String(row.accountId)===accountId && String(row.resourceId)===String(req.params.id) && row.decisionType==="pack_rejection").sort((a,b)=>Date.parse(b.createdAt||0)-Date.parse(a.createdAt||0))[0] : getLocalAppealById(appeals,req.params.id);
+    if (!item || String(item.accountId)!==accountId || item.decisionType!=="pack_rejection")
+      return res.status(404).json({success:false,message:"Décision introuvable."});
+    if (item.appealSubmitted === true || item.active === true)
+      return res.status(409).json({success:false,message:"Une contestation est déjà en cours."});
+    const packs=readJsonArray(packsPath);
+    const pack=packs.find(p => String(p.id)===String(item.resourceId) && creatorPackBelongsTo(p,accountId));
+    if (!pack || pack.status!=="rejected" || Date.parse(item.createdAt || 0)<Date.parse(pack.moderatedAt || 0))
+      return res.status(409).json({success:false,message:"Cette décision n’est plus applicable."});
+    const now=new Date().toISOString();
+    pack.rejectionForfeitedAt=pack.rejectionForfeitedAt || now;
+    item.status="declined";
+    item.appealDeclinedAt=item.appealDeclinedAt || now;
+    item.initialNoticeRead=true;
+    item.updatedAt=now;
+    writeJsonArray(packsPath,packs);
+    writeJsonArray(moderationAppealsPath,appeals);
+    deleteLocalPackNotifications(pack.id);
+    return res.json({success:true,archived:true});
+  } catch(error) { return res.status(500).json({success:false,message:"Impossible d’archiver cette décision."}); }
+});
 
 app.post("/api/appeals/:id/forfeit", (req, res) => {
   try {
@@ -8616,7 +8765,7 @@ app.get("/api/founder/moderation/packs", requireFounderKey, (_req, res) => {
   const reviewEnabled = localLicenseReview.enabled(commercialPolicy);
   res.setHeader("Cache-Control", "private, no-store, max-age=0");
   const items = packs
-    .filter((pack) => pack.status === "pending" || (reviewEnabled && localLicenseReview.reviewForPack(pack)))
+    .filter((pack) => !pack.rejectionForfeitedAt && (pack.status === "pending" || (reviewEnabled && localLicenseReview.reviewForPack(pack))))
     .map((pack) => {
       const review = reviewEnabled ? localLicenseReview.reviewForPack(pack) : null;
       return {...licenseScope.projectPack(pack, commercialPolicy), license: normalizePackLicense(pack.license), licenseSummary: licenseModerationSummary(review ? {...pack,license:review.license} : pack),
@@ -8990,6 +9139,10 @@ app.patch(
       const licenseDecision = prepareLocalPublicationLicenseDecision(req, res, pack, status);
       if (!licenseDecision.ok) return;
       if (licenseDecision.review?.scope === "update") return await applyLocalLicenseProposalDecision(req, res, pack, status, licenseDecision.review);
+      if (status === "approved" && isAudioCreatorCandidate(pack) && (creatorCatalogueFilter() || pack.pack_destination != null)) {
+        const issue = creatorPackPolicy.publicationIssue(pack);
+        if (issue) return res.status(422).json({ success: false, ...issue });
+      }
       if (!localPublicationHasRequiredRightsReview(pack, licenseDecision, status)) {
         return res.status(409).json({ success: false, code: "RIGHTS_REVIEW_REQUIRED",
           message: "Les droits tiers ou la gestion Content ID nécessitent une revue humaine préalable." });

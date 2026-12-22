@@ -6,9 +6,9 @@ const guest = require("../../../app/js/growth/beta-guest");
 const repo = path.join(__dirname, "../../..");
 const read = (file) => fs.readFileSync(path.join(repo, file), "utf8");
 
-test("le mode découverte contient les trois vues et le profil retourne à l'inscription", () => {
+test("le mode découverte contient les cinq vues et le profil retourne à l'inscription", () => {
   const page = read("app/pages/growth/beta-guest.html");
-  for (const id of ["accueil", "creer", "bibliotheque"]) {
+  for (const id of ["accueil", "explorer", "artistes", "creer", "bibliotheque"]) {
     assert.match(page, new RegExp('href="#' + id + '"'));
     assert.match(page, new RegExp('id="' + id + '" data-beta-view'));
     assert.equal(guest.activeView("#" + id), id);
@@ -34,13 +34,14 @@ test("le header commun annonce toutes les limites du bêta", () => {
   const page = read("app/pages/growth/beta-guest.html");
   const heading = page.match(/<header class="beta-header">([\s\S]*?)<\/header>/)?.[1];
   assert.ok(heading);
-  for (const text of ["Un seul pack de démo", "catalogue complet", "tableau de bord artiste", "Bibliothèque complète"]) assert.ok(heading.includes(text));
+  for (const text of ["Sans inscription", "Catalogue et Explorer accessibles", "téléchargements", "publications", "données personnelles"]) assert.ok(heading.includes(text));
 });
 
 test("l’Accueil garde l’extrait, la Bibliothèque peut lire le fichier intégral de démo", () => {
   const page = read("app/pages/growth/beta-guest.html");
   const source = '/app/media/beta/eternal-preview.mp3';
-  for (const id of ["accueil", "bibliotheque"]) {
+  assert.match(page, /id="beta-catalogue"/);
+  for (const id of ["bibliotheque"]) {
     const view = page.split('id="' + id + '" data-beta-view')[1].split('</section>')[0];
     assert.equal(view.match(/<article\b/g)?.length, 1);
     assert.equal(view.match(/<audio\b/g)?.length, 1);
@@ -69,10 +70,22 @@ test("la notice de bienvenue s’ouvre automatiquement dans la démo et se ferme
   assert.match(page, /css\/home\/pre-v1-notice.css/);
   const notice = page.match(/<dialog id="beta-welcome-notice"([\s\S]*?)<\/dialog>/)?.[1];
   assert.ok(notice);
-  assert.match(notice, /Attention : ceci n’est pas le Sonara Pack actuel/);
-  assert.match(notice, /s’inspire de l’ancien Sonara Pack/);
+  assert.match(notice, /Bienvenue dans Sonara Pack/);
+  assert.match(notice, /catalogue réel/);
   assert.match(notice, /système de licences/);
   assert.match(notice, /aria-label="Fermer la notice"/);
   assert.match(script, /welcome\.showModal\(\)/);
   assert.match(script, /addEventListener\("click", \(\) => welcome\.close\(\)\)/);
+});
+
+test("le catalogue bêta reste public, filtré et limité aux extraits", () => {
+  const b=require("../../../app/js/growth/beta-catalogue");
+  const origin="http://localhost:3001",pack={id:"p1"},track={id:"t1"};
+  assert.equal(b.safePreview(origin,pack,{...track,previewAudioUrl:origin+"/api/media/preview/p1/t1"}),origin+"/api/media/preview/p1/t1");
+  for (const url of [origin+"/api/media/full/p1/t1",origin+"/downloads/a.zip","https://example.com/api/media/preview/p1/t1",origin+"/api/media/preview/p2/t1",origin+"/api/media/preview/p1/t1?full=true"]) assert.equal(b.safePreview(origin,pack,{...track,previewAudioUrl:url}),"");
+  assert.equal(b.formats.length,6);
+  assert.ok(b.formats.find(x=>x[0]==="youtube")[2].includes("cinematic_emotion"));
+  const code=read("app/js/growth/beta-catalogue.js");
+  assert.match(code,/credentials:"omit"/);
+  assert.doesNotMatch(code,/localStorage|sessionStorage|Authorization|method:\s*"POST"/);
 });

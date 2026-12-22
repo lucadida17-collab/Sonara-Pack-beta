@@ -28,7 +28,7 @@
     "sonara-i18n-dictionaries-v4";
 
   const DICTIONARY_CONTENT_VERSION =
-    "2026-12-14-v1-library-renewal";
+    "2026-12-22-sonara-track-terms";
 
   const NETWORK_RETRY_DELAY_MS =
     450;

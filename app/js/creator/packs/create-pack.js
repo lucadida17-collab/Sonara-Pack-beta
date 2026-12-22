@@ -44,6 +44,16 @@ const DAW_OPTIONS = [
   ["other", "Autre"]
 ];
 
+const creatorPackUsages = Object.freeze({
+  cinematic_emotion: "Cinématique & Émotion",
+  vlog_lifestyle: "Vlog & Lifestyle",
+  documentary_suspense: "Documentaire & Suspense",
+  urban_energy: "Urbain & Énergie",
+  podcast_chill: "Podcast & Chill",
+  gaming_tech: "Gaming & Tech",
+  intro_transition: "Intro & Transition",
+});
+
 const distributionCategories = [
   ["rap-hiphop", "Rap & Hip-Hop"],
   ["pop", "Pop"],
@@ -136,8 +146,11 @@ function cloneCreatePackLicense(value) {
 }
 
 let currentStep = 0;
+let globalPricePending = false;
 let createPackV2StoreEnabled = false;
 let createPackLocalV1Review = false;
+let createPackPreV1Pricing = false;
+let preV1NoticeShownHere = false;
 let saveTimer = null;
 let isSubmitting = false;
 let objectUrls = new Set();
@@ -146,6 +159,7 @@ const packData = {
   identity: {
     title: "",
     categorie: "",
+    creatorUsage: "",
     contentType: "audio",
     primaryAudience: "",
     dawName: "",
@@ -176,12 +190,12 @@ const resourceDraftsByType = {
 
 
 CreatePack.innerHTML = `
-  <button type="button" class="back-btn">Retour Dashboard</button>
+  <button type="button" class="back-btn"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg><span>Retour Dashboard</span></button>
 
   <section class="hero">
     <p class="create-pack-eyebrow">SONARA CREATOR</p>
     <h1>Créer un pack</h1>
-    <span>Construis un pack complet, propre et prêt à être validé.</span>
+    <span>Construis un pack complet, propre et prêt à être validé.</span><small class="sonara-keyboard-hint">Clavier : flèches · ZQSD / WASD · Entrée pour sélectionner ou continuer</small>
   </section>
 
   <section class="progress" aria-label="Progression">
@@ -202,6 +216,7 @@ CreatePack.innerHTML = `
 
 const missionCard = document.querySelector("#missionCard");
 const steps = [...document.querySelectorAll(".step")];
+const createKeyboardFlow = window.SonaraKeyboardFlow?.install({getRoot:()=>missionCard.querySelector(".step-panel"),getNext:()=>missionCard.querySelector(".next-btn")});
 
 document.querySelector(".back-btn").addEventListener("click", async () => {
   await leaveCreatePackAndSaveDraft();
@@ -211,7 +226,12 @@ steps.forEach((step) => {
   step.addEventListener("click", async () => {
     const requestedStep = Number(step.dataset.step);
 
-    if (requestedStep >= currentStep) return;
+    if (step.hidden || requestedStep === currentStep) return;
+    if (requestedStep === currentStep + 1) {
+      missionCard.querySelector(".next-btn")?.click();
+      return;
+    }
+    if (requestedStep > currentStep) return;
 
     await persistCurrentScreen();
     currentStep = requestedStep;
@@ -257,6 +277,7 @@ async function init() {
     CreatePack.innerHTML = '<section class="create-pack-error" role="alert">Impossible de vérifier le mode Sonara. Démarre le serveur de cet environnement et recharge cette page.</section>';
     return;
   }
+  createPackPreV1Pricing = commercialState.mode === "PRE_V1" && commercialState.paymentsActive !== true;
   createPackLocalV1Review = commercialState.environment === "local" && commercialState.mode === "COMMERCIAL";
   const v2State = await window.SonaraV2?.ready?.()
     || window.SonaraV2?.getState?.()
@@ -356,12 +377,8 @@ function normalizeDraftTrackRightsInfo(input) {
 }
 
 function trackUsesPackCover(track) {
-  // La cover du pack/album est la cover par défaut d'une track.
-  // Un ancien brouillon peut encore annoncer "custom" sans contenir
-  // de vraie cover personnalisée : dans ce cas on retombe sur l'album.
-  if (track?.coverMode !== "custom") return true;
-  if (!track?.coverFile) return true;
-  return sameFileIdentity(track.coverFile, packData.identity.coverFile);
+  // Toutes les tracks audio créées héritent de la pochette du pack.
+  return true;
 }
 
 function sameFileIdentity(firstFile, secondFile) {
@@ -426,6 +443,7 @@ function hydratePackData(saved) {
   packData.identity = {
     title: saved.identity?.title || "",
     categorie: saved.identity?.categorie || "",
+    creatorUsage: Object.hasOwn(creatorPackUsages, saved.identity?.creatorUsage || saved.creatorUsage || "") ? (saved.identity?.creatorUsage || saved.creatorUsage) : "",
     contentType: ["audio", "midi", "daw"].includes(saved.identity?.contentType)
       ? saved.identity.contentType
       : "audio",
@@ -505,14 +523,57 @@ function hydratePackData(saved) {
   packData.updatedAt = saved.updatedAt || null;
 }
 
+function currentStepReadyForNext() {
+  const identity = packData.identity;
+  if (currentStep === 0) {
+    return Boolean(identity.title.trim() && identity.categorie && identity.coverFile &&
+      (!isAudioContent() || Object.hasOwn(creatorPackUsages, identity.creatorUsage)) &&
+      (!createPackV2StoreEnabled || !isAudioContent() || ["creators","artists","both"].includes(identity.primaryAudience)));
+  }
+  if (currentStep === 1 && isAudioContent()) {
+    return packData.tracks.length > 0 && packData.tracks.every(track =>
+      track.title.trim() && (track.isFree || isPaidPrice(track.price)) &&
+      getEffectiveTrackCover(track) && track.audioFile && !validateAudioFile(track.audioFile));
+  }
+  if (currentStep === 2) {
+    return !globalPricePending && (packData.globalIsFree || isValidGlobalPrice(packData.globalPrice));
+  }
+  return false;
+}
 function updateSteps() {
+  const lastVisible = currentStep + (currentStepReadyForNext() ? 1 : 0);
   steps.forEach((step, index) => {
+    step.hidden = index > lastVisible;
     step.classList.toggle("active", index === currentStep);
     step.classList.toggle("completed", index < currentStep);
+    step.classList.toggle("available", index === currentStep + 1 && !step.hidden);
+    if (index === currentStep) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
   });
 }
-
+missionCard.addEventListener("input", updateSteps);
+missionCard.addEventListener("change", updateSteps);
+let createFlowCoverFile = null;
+let createFlowCoverUrl = "";
+function updateCreateFlowBackground() {
+  const file = packData.identity.coverFile;
+  if (file === createFlowCoverFile) return;
+  if (createFlowCoverUrl) URL.revokeObjectURL(createFlowCoverUrl);
+  createFlowCoverFile = file;
+  createFlowCoverUrl = file ? URL.createObjectURL(file) : "";
+  document.body.classList.toggle("create-flow-has-cover", Boolean(createFlowCoverUrl));
+  if (createFlowCoverUrl) {
+    document.body.style.setProperty("--create-flow-cover", "url(" + JSON.stringify(createFlowCoverUrl) + ")");
+  } else {
+    document.body.style.removeProperty("--create-flow-cover");
+  }
+}
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted && createFlowCoverUrl) URL.revokeObjectURL(createFlowCoverUrl);
+});
 function render() {
+  createKeyboardFlow?.clear();
+  updateCreateFlowBackground();
   missionCard.querySelectorAll("audio").forEach(audio => audio.pause());
   releaseObjectUrls();
   updateSteps();
@@ -527,6 +588,7 @@ function render() {
   ];
 
   screens[currentStep]();
+  updateSteps();
   requestAnimationFrame(() => window.SonaraI18n?.refresh?.());
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -623,7 +685,7 @@ function renderImageDropzone(inputId, file, title, subtitle, asPackBook = false)
         <span class="cover-picker-action">
           <span class="cover-picker-camera">${cameraIcon()}</span>
           <span>
-            <strong>Changer la cover</strong>
+            <strong>Changer la pochette</strong>
             <small data-user-content>${escapeHtml(file.name)}</small>
           </span>
         </span>
@@ -651,39 +713,52 @@ function isDawContent() {
 }
 
 function renderIdentity() {
+  updateCreateFlowBackground();
   missionCard.innerHTML = `
-    <section class="step-panel">
+    <section class="step-panel sonara-identity-flow">
       <header class="step-header">
         <p class="step-number">ÉTAPE 1 SUR 5</p>
-        <h2>Identité du pack</h2>
+        <h2>Paramètres du pack</h2><p class="identity-flow-intro">Donnez à votre pack son nom, son univers et sa pochette.</p>
       </header>
 
       <div class="form-grid">
         <label class="field">
-          <span>Titre du pack</span>
+          <span>Nom du pack</span>
           <input
             class="pack-title"
             maxlength="70"
-            placeholder="Mettez votre titre"
+            placeholder="Saisir le nom du pack"
             value="${escapeHtml(packData.identity.title)}"
           >
-          <small class="field-hint">Choisissez un titre qui frappe dès le premier regard.</small>
+          <small class="field-hint">Le nom apparaîtra dans le catalogue et sur votre profil.</small>
           <small class="field-error" data-error="identity-title"></small>
         </label>
 
         <label class="field">
-          <span>Catégorie</span>
+          <span>Style musical</span>
           <select class="pack-category">
-            <option value="">Choisir une catégorie</option>
-            ${distributionCategories.map(([value, label]) => `
+            <option value="">Choisir le style</option>
+            ${distributionCategories.filter(([key]) => key !== "beats-production").map(([value, label]) => `
               <option value="${value}" ${packData.identity.categorie === value ? "selected" : ""}>
                 ${label}
               </option>
             `).join("")}
           </select>
-          <small class="field-hint">Mettez une catégorie pour que Sonara puisse correctement retrouver l’ambiance du pack et mieux vous mettre en avant.</small>
+          <small class="field-hint">Choisissez le style musical de votre pack pour aider les créateurs à le trouver.</small>
           <small class="field-error" data-error="identity-category"></small>
         </label>
+
+        ${isAudioContent() ? `<div class="field pack-usage-field">
+          <span>Situation / Usage vidéo</span>
+          <select id="creator-pack-usage" class="pack-usage" hidden aria-hidden="true" tabindex="-1" aria-describedby="creator-pack-usage-hint creator-pack-usage-error">
+            <option value="">Choisir une situation</option>
+            ${Object.entries(creatorPackUsages).map(([id, label]) => `<option value="${id}" ${packData.identity.creatorUsage === id ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+          </select>
+          <button type="button" class="create-usage-open" aria-expanded="false"><i data-lucide="compass"></i><strong data-usage-label>${creatorPackUsages[packData.identity.creatorUsage] || "Choisir une situation"}</strong><i data-lucide="chevron-down"></i></button>
+          <div class="creator-explorer-grid create-usage-cards" hidden>${Object.entries(creatorPackUsages).map(([id,label],i)=>`<button type="button" class="creator-explorer-card tone-${["cinema","vlog","documentary","urban","podcast","gaming","intro"][i]}" data-create-usage="${id}" aria-pressed="${String(packData.identity.creatorUsage===id)}"><img class="creator-explorer-category-art" src="/assets/image/explorer/${["cinema","vlog","documentary","urban","podcast","gaming","intro"][i]}.jpg" alt=""><strong>${escapeHtml(label)}</strong></button>`).join("")}</div>
+          <small class="field-hint" id="creator-pack-usage-hint">Cette situation détermine où le pack apparaîtra dans Explorer après validation.</small>
+          <small class="field-error" id="creator-pack-usage-error" data-error="identity-usage"></small>
+        </div>` : ""}
       </div>
 
       ${createPackV2StoreEnabled ? `
@@ -721,10 +796,10 @@ function renderIdentity() {
       </section>`}
       ` : ""}
 
-      <div class="upload-section">
+      <div class="upload-section identity-flow-art">
         <div class="upload-heading">
           <div>
-            <h3>Cover du pack</h3>
+            <h3>Pochette du pack</h3>
           </div>
           <span>JPG, PNG ou WEBP · 8 Mo max</span>
         </div>
@@ -732,8 +807,8 @@ function renderIdentity() {
         ${renderImageDropzone(
           "pack-cover-input",
           packData.identity.coverFile,
-          "Dépose la cover du pack",
-          "Format carré recommandé · minimum 600 × 600 px",
+          "Ajouter une pochette",
+          "Sélectionnez une image · format carré · 600 × 600 px minimum",
           true
         )}
 
@@ -741,13 +816,32 @@ function renderIdentity() {
       </div>
 
       <div class="actions actions-end">
-        <button type="button" class="next-btn">Continuer</button>
+        <button type="button" class="next-btn">Continuer <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></button>
       </div>
     </section>
   `;
 
   const titleInput = document.querySelector(".pack-title");
   const categoryInput = document.querySelector(".pack-category");
+  const usageInput = document.querySelector(".pack-usage");
+  usageInput?.addEventListener("change", () => {
+    packData.identity.creatorUsage = usageInput.value;
+    clearFieldError("identity-usage");
+    void saveDraftNow();
+  });
+  const usageOpen=document.querySelector(".create-usage-open");
+  const usageCards=document.querySelector(".create-usage-cards");
+  usageOpen?.addEventListener("click",()=>{usageCards.hidden=!usageCards.hidden;usageOpen.setAttribute("aria-expanded",String(!usageCards.hidden));});
+  usageCards?.querySelectorAll("[data-create-usage]").forEach(b=>b.addEventListener("click",()=>{
+    if(!usageInput)return;
+    usageInput.value=b.dataset.createUsage;
+    usageInput.dispatchEvent(new Event("change",{bubbles:true}));
+    usageOpen.querySelector("[data-usage-label]").textContent=creatorPackUsages[usageInput.value];
+    usageCards.querySelectorAll("[data-create-usage]").forEach(c=>c.setAttribute("aria-pressed",String(c===b)));
+    usageCards.hidden=true;
+    usageOpen.setAttribute("aria-expanded","false");
+    usageOpen.focus({preventScroll:true});
+  }));
   const coverInput = document.querySelector("#pack-cover-input");
 
   document.querySelectorAll("[data-visibility-group]").forEach((button) => {
@@ -798,6 +892,7 @@ function renderIdentity() {
     explicitement une vraie catégorie de distribution.
   */
   packData.identity.categorie = categoryInput?.value || "";
+  updateSteps();
 
   titleInput.addEventListener("input", () => {
     packData.identity.title = titleInput.value;
@@ -953,12 +1048,12 @@ function renderResources() {
           <label class="field">
             <span>Version du DAW</span>
             <input class="visibility-v2-daw-version" maxlength="40" placeholder="Ex. 7.33, 12.1, 2026" value="${escapeHtml(packData.identity.dawVersion || "")}">
-            
+
           </label>
           <label class="field visibility-v2-daw-plugins-field">
             <span>Plugins externes requis</span>
             <input class="visibility-v2-daw-plugins" maxlength="220" placeholder="Ex. Serum, Kontakt — ou Aucun" value="${escapeHtml(packData.identity.dawPlugins || "")}">
-            
+
           </label>
           <p class="visibility-v2-daw-explainer"><i data-lucide="info"></i><span>Le nom du DAW aide l’artiste à savoir avec quel logiciel ouvrir le projet.</span></p>
         </section>
@@ -1178,15 +1273,16 @@ function renderResources() {
 }
 
 function renderTracks() {
+  syncInheritedTrackCovers();
   missionCard.innerHTML = `
-    <section class="step-panel">
+    <section class="step-panel sonara-content-flow">
       <button type="button" class="content-type-back" data-return-to-pack>
-        <span aria-hidden="true">‹</span>
-        <span>Pack</span>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+        <span>Retour au pack</span>
       </button>
       <header class="step-header">
         <p class="step-number">ÉTAPE 2 SUR 5</p>
-        <h2>Tracks du pack</h2>
+        <h2>Tracks du pack</h2><p class="content-flow-intro">Prépare chaque track et son prix. La pochette du pack est reprise automatiquement.</p>
       </header>
 
       <section class="tracks-list">
@@ -1200,21 +1296,14 @@ function renderTracks() {
             class="add-track-btn"
             ${packData.tracks.length >= MAX_TRACKS ? "disabled" : ""}
           >
-            <span>+</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             Ajouter une nouvelle track
           </button>
 
-          <label class="add-track-btn import-tracks-btn ${packData.tracks.length >= MAX_TRACKS && !packData.tracks.some(isBlankTrack) ? "is-disabled" : ""}">
-            <input
-              class="import-tracks-input"
-              type="file"
-              multiple
-              accept=".mp3,audio/mpeg,audio/mp3,audio/x-mp3,audio/mpeg3,audio/x-mpeg-3"
-              ${packData.tracks.length >= MAX_TRACKS && !packData.tracks.some(isBlankTrack) ? "disabled" : ""}
-            >
-            <span>+</span>
+          <button type="button" class="add-track-btn import-tracks-btn" data-bulk-tracks ${availableBulkTrackSlots() < 2 ? "disabled" : ""}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             Ajouter plusieurs tracks
-          </label>
+          </button>
         </div>
 
         <small>${packData.tracks.length} / ${MAX_TRACKS} tracks</small>
@@ -1230,6 +1319,8 @@ function renderTracks() {
   `;
 
   bindTrackCards();
+  showPreV1PriceNoticeOnce();
+  updateSteps();
 
   document.querySelector("[data-return-to-pack]")?.addEventListener("click", () => {
     currentStep = 0;
@@ -1254,9 +1345,7 @@ function renderTracks() {
     });
   });
 
-  document.querySelector(".import-tracks-input")?.addEventListener("change", async (event) => {
-    await importMultipleTrackAudios(event.currentTarget.files);
-  });
+  document.querySelector("[data-bulk-tracks]")?.addEventListener("click", openBulkTrackImport);
 
   document.querySelector(".prev-btn").addEventListener("click", async () => {
     currentStep = 0;
@@ -1299,82 +1388,293 @@ async function ensureReadablePackUploads(formData) {
   }
 }
 
-async function importMultipleTrackAudios(fileList) {
-  const selectedFiles = Array.from(fileList || []);
-  if (!selectedFiles.length) return;
-
-  const blankIndexes = packData.tracks
-    .map((track, index) => (isBlankTrack(track) ? index : -1))
-    .filter((index) => index >= 0);
-  const availableSlots = blankIndexes.length + Math.max(0, MAX_TRACKS - packData.tracks.length);
-  const rejected = [];
-  const validFiles = [];
-
-  selectedFiles.forEach((file) => {
-    const error = validateAudioFile(file);
-    if (error) rejected.push(error);
-    else validFiles.push(file);
-  });
-
-  const accepted = [];
-  for (const file of validFiles) {
-    if (accepted.length >= availableSlots) break;
-    try {
-      accepted.push(await snapshotPackFile(file));
-    } catch {
-      rejected.push("Impossible de lire le fichier : " + file.name + ".");
-    }
-  }
-  const durations = await Promise.all(accepted.map((file) => readAudioDuration(file)));
-
-  accepted.forEach((file, acceptedIndex) => {
-    const blankIndex = blankIndexes.shift();
-    const duration = durations[acceptedIndex] || 0;
-
-    if (blankIndex !== undefined) {
-      const track = packData.tracks[blankIndex];
-      track.title = titleFromAudioFile(file) || `Track ${blankIndex + 1}`;
-      track.audioFile = file;
-      track.duration = duration;
-      if (track.coverMode !== "custom") {
-        track.coverMode = "pack";
-        track.coverFile = packData.identity.coverFile;
-      }
-      return;
-    }
-
-    const track = createEmptyTrack({
-      coverFile: packData.identity.coverFile,
-      coverMode: "pack"
-    });
-    track.title = titleFromAudioFile(file) || `Track ${packData.tracks.length + 1}`;
-    track.audioFile = file;
-    track.duration = duration;
-    packData.tracks.push(track);
-  });
-
-  syncGlobalPriceFromTracks();
-  renderTracks();
-
-  const feedback = document.querySelector("[data-track-import-error]");
-  if (!feedback) return;
-
-  if (validFiles.length > availableSlots) {
-    feedback.textContent = `${MAX_TRACKS} tracks maximum par pack.`;
-    return;
-  }
-
-  if (rejected.length) {
-    feedback.textContent = rejected[0];
-  }
+function showPreV1PriceNoticeOnce() {
+  if (!createPackPreV1Pricing || preV1NoticeShownHere || document.querySelector?.(".pre-v1-pricing-notice[open]")) return;
+  const key = "sonara-create-price-notice-pre-v1-flow-final-v2:" + (artistProfile.accountId || artistProfile.id || "guest");
+  try { if (localStorage.getItem(key) === "seen") return; } catch {}
+  const notice = document.createElement("dialog");
+  notice.className = "bulk-track-dialog pre-v1-pricing-notice";
+  notice.innerHTML = `
+    <div class="bulk-track-inner">
+      <header class="bulk-track-header"><div><small>BIENVENUE · PRÉ-V1</small><h2>Les prix sont en préparation</h2></div><button type="button" data-price-notice-close aria-label="Fermer"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+      <p>Attention : Sonara Pack est encore en Pré-V1. Les packs et tracks restent gratuits au téléchargement pendant cette phase de test.</p>
+      <p>Les montants renseignés sont affichés comme prix prévus pour la V1. Lorsque la V1 officielle sera lancée, les utilisateurs devront payer le prix prévu des tracks payantes si vous ne le modifiez pas. Les tracks gratuites restent gratuites.</p>
+      <button class="bulk-track-select" type="button" data-price-notice-confirm>Compris</button>
+    </div>`;
+  document.body.appendChild(notice);
+  const close=()=>notice.close();
+  notice.querySelector("[data-price-notice-close]").addEventListener("click",close);
+  notice.querySelector("[data-price-notice-confirm]").addEventListener("click",close);
+  notice.addEventListener("close",()=>notice.remove(),{once:true});
+  notice.showModal();
+  preV1NoticeShownHere = true;
+  try { localStorage.setItem(key,"seen"); } catch {}
 }
 
+function availableBulkTrackSlots() {
+  return packData.tracks.filter(isBlankTrack).length + Math.max(0, MAX_TRACKS - packData.tracks.length);
+}
+
+function getBulkTrackPlan(count, mode, price, capacity) {
+  count = Number(count);
+  if (!Number.isInteger(count) || count < 2 || count > capacity || count > MAX_TRACKS) {
+    return { error: "Choisis entre 2 et " + Math.min(capacity, MAX_TRACKS) + " tracks." };
+  }
+  if (mode === "free") return { count, isFree: true, price: "0.00" };
+  if (mode !== "paid" || !isPaidPrice(price)) return { error: "Choisis un prix commun entre 1 € et 100 €." };
+  return { count, isFree: false, price: normalizePrice(price).toFixed(2) };
+}
+
+const trackAudioFingerprints = new WeakMap();
+function trackAudioDigest(file) {
+  if (!trackAudioFingerprints.has(file)) {
+    const promise = file.arrayBuffer().then(buffer => crypto.subtle.digest("SHA-256",buffer))
+      .then(hash => Array.from(new Uint8Array(hash), byte=>byte.toString(16).padStart(2,"0")).join(""));
+    trackAudioFingerprints.set(file,promise);
+  }
+  return trackAudioFingerprints.get(file);
+}
+async function sameTrackAudio(first, second) {
+  if (!first || !second || first.size !== second.size) return false;
+  if (first === second) return true;
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    return (await trackAudioDigest(first)) === (await trackAudioDigest(second));
+  }
+  // HTTP local sans Web Crypto : comparaison des octets, sans envoyer les fichiers.
+  const a = new Uint8Array(await first.arrayBuffer()), b = new Uint8Array(await second.arrayBuffer());
+  return a.length === b.length && a.every((byte,index)=>byte === b[index]);
+}
+async function findDuplicateTrackAudio(file, skipIndex = -1, otherFiles = []) {
+  for (let index=0; index<packData.tracks.length; index++) {
+    const track=packData.tracks[index];
+    if (index!==skipIndex && track.audioFile && await sameTrackAudio(file,track.audioFile)) {
+      return "Ce MP3 est déjà présent dans la track " + (index+1) + " : " + (track.title || track.audioFile.name) + ".";
+    }
+  }
+  for (const other of otherFiles) {
+    if (await sameTrackAudio(file,other)) return "Ce MP3 est déjà sélectionné : " + other.name + ".";
+  }
+  return "";
+}
+async function screenBulkDuplicates(files,pending) {
+  const valid=[],duplicates=[];
+  for (const file of files) {
+    const error=validateAudioFile(file);
+    if (error) return {valid:[],duplicates:[],error};
+    const duplicate=await findDuplicateTrackAudio(file,-1,[...pending,...valid]);
+    if (duplicate) duplicates.push(duplicate);
+    else valid.push(file);
+  }
+  return {valid,duplicates};
+}
+
+function mergeBulkTrackSelection(pending, files, target) {
+  const incoming = Array.from(files || []);
+  // Valider la sélection, sans effacer les anciens fichiers même en cas d'erreur.
+  const fresh = [];
+  for (const file of incoming) {
+    const error = validateAudioFile(file);
+    if (error) return {error};
+    if (!pending.some(item => sameFileIdentity(item,file)) && !fresh.some(item=>sameFileIdentity(item,file))) fresh.push(file);
+  }
+  if (pending.length + fresh.length > target) {
+    return {error:"Il reste " + Math.max(0,target-pending.length) + " fichier(s) à ajouter. Les fichiers précédents sont conservés."};
+  }
+  pending.push(...fresh);
+  if (!fresh.length && incoming.length) return {error:"Ces fichiers sont déjà sélectionnés."};
+  return {count:pending.length};
+}
+
+function openBulkTrackImport() {
+  const capacity = availableBulkTrackSlots();
+  if (capacity < 2) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "bulk-track-dialog";
+  dialog.innerHTML = `
+    <div class="bulk-track-inner">
+      <header class="bulk-track-header">
+        <div><small>SONARA FLOW</small><h2>Ajouter plusieurs tracks</h2></div>
+        <button type="button" data-bulk-close aria-label="Fermer"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <p>Choisissez le nombre de tracks et leur prix. Ajoutez vos fichiers MP3 un par un ou plusieurs à la fois (Ctrl + clic sur Windows). Sonara garde les fichiers déjà choisis.</p>
+      <label class="bulk-track-field"><span>Combien de tracks ?</span>
+        <div class="bulk-track-count"><button type="button" data-bulk-minus aria-label="Diminuer">−</button><input data-bulk-count type="number" min="2" max="${capacity}" step="1" value="${Math.min(5,capacity)}"><button type="button" data-bulk-plus aria-label="Augmenter">+</button></div>
+        <small>2 à ${capacity} tracks disponibles · maximum 20 par pack.</small>
+      </label>
+      <fieldset class="bulk-track-pricing"><legend>Prix automatique par track</legend>
+        <div class="bulk-track-modes">
+          <label><input type="radio" name="bulkPriceMode" value="paid" checked><span>Payantes</span></label>
+          <label><input type="radio" name="bulkPriceMode" value="free"><span>Gratuites</span></label>
+        </div>
+        <label class="bulk-track-field" data-bulk-price-wrap><span>Prix commun</span><div class="bulk-track-price"><input data-bulk-price inputmode="decimal" type="text" placeholder="0,00" autocomplete="off"><span>€</span></div><small>Le prix sera appliqué uniquement aux tracks importées.</small></label>
+      </fieldset>
+      <input data-bulk-files type="file" multiple accept=".mp3,audio/mpeg,audio/mp3,audio/x-mp3,audio/mpeg3,audio/x-mpeg-3" hidden>
+      <div class="bulk-track-queue" aria-label="Fichiers sélectionnés">
+        <div class="bulk-track-queue-head"><strong data-bulk-progress aria-live="polite">0 fichier sélectionné</strong><small>Import automatique quand tous les fichiers sont prêts.</small></div>
+        <div data-bulk-list class="bulk-track-list"></div>
+      </div>
+      <p class="bulk-track-feedback" data-bulk-feedback role="status" aria-live="polite"></p>
+      <button type="button" data-bulk-select class="bulk-track-select">Sélectionner les MP3</button>
+    </div>`;
+  document.body.appendChild(dialog);
+  const count = dialog.querySelector("[data-bulk-count]");
+  const price = dialog.querySelector("[data-bulk-price]");
+  const priceWrap = dialog.querySelector("[data-bulk-price-wrap]");
+  const files = dialog.querySelector("[data-bulk-files]");
+  const select = dialog.querySelector("[data-bulk-select]");
+  const close = dialog.querySelector("[data-bulk-close]");
+  const feedback = dialog.querySelector("[data-bulk-feedback]");
+  const mode = () => dialog.querySelector("[name=bulkPriceMode]:checked")?.value;
+  let busy = false;
+  const pending = [];
+  const progress = dialog.querySelector("[data-bulk-progress]");
+  const queue = dialog.querySelector("[data-bulk-list]");
+  function showError(text) { feedback.textContent = text; }
+  function updateSelection() {
+    const target = Math.max(2, Math.min(capacity, Number(count.value) || 2));
+    const remaining = Math.max(0, target - pending.length);
+    progress.textContent = pending.length + " / " + target + " MP3 sélectionnés";
+    queue.replaceChildren();
+    pending.forEach((file,index) => {
+      const row = document.createElement("div");
+      row.className = "bulk-track-file-row";
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      name.setAttribute("data-user-content","");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "Retirer";
+      remove.setAttribute("aria-label","Retirer le fichier " + file.name);
+      remove.addEventListener("click", () => { if (!busy) { pending.splice(index,1);showError("");updateSelection(); } });
+      row.append(name,remove);
+      queue.appendChild(row);
+    });
+    select.textContent = remaining === 0 ? "Importer les " + target + " tracks" :
+      (pending.length ? "Ajouter " + remaining + " MP3 restant(s)" : "Sélectionner " + target + " MP3");
+  }
+  function updateCount(delta = 0) {
+    count.value = String(Math.max(2, pending.length, Math.min(capacity, (Number(count.value) || 2) + delta)));
+    updateSelection();
+  }
+  dialog.querySelector("[data-bulk-minus]").addEventListener("click", () => updateCount(-1));
+  dialog.querySelector("[data-bulk-plus]").addEventListener("click", () => updateCount(1));
+  count.addEventListener("input", updateSelection);
+  count.addEventListener("change", () => updateCount());
+  dialog.querySelectorAll("[name=bulkPriceMode]").forEach(radio => radio.addEventListener("change", () => { priceWrap.hidden = mode() === "free"; }));
+  close.addEventListener("click", () => { if (!busy) dialog.close(); });
+  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener("close", () => dialog.remove(), {once:true});
+  async function finishImport(plan) {
+    if (busy || pending.length !== plan.count) return;
+    busy = true;
+    dialog.setAttribute("aria-busy","true");
+    dialog.querySelectorAll("button,input").forEach(control => control.disabled = true);
+    showError("Import en cours…");
+    try {
+      const result = await importMultipleTrackAudios(pending, plan);
+      if (result.error) { showError(result.error); return; }
+      dialog.close();
+    } catch (error) {
+      showError("Import impossible. Les fichiers sélectionnés sont conservés.");
+    } finally {
+      busy = false;
+      if (dialog.isConnected) {
+        dialog.removeAttribute("aria-busy");
+        dialog.querySelectorAll("button,input").forEach(control => control.disabled = false);
+      }
+    }
+  }
+  select.addEventListener("click", () => {
+    updateCount();
+    const plan = getBulkTrackPlan(count.value, mode(), price.value, availableBulkTrackSlots());
+    if (plan.error) { showError(plan.error); return; }
+    showError("");
+    if (pending.length === plan.count) { void finishImport(plan); return; }
+    files.value = "";
+    files.click();
+  });
+  files.addEventListener("change", async () => {
+    if (busy || !files.files?.length) return;
+    const plan = getBulkTrackPlan(count.value, mode(), price.value, availableBulkTrackSlots());
+    if (plan.error) { showError(plan.error); return; }
+    const incoming = Array.from(files.files);
+    busy = true;
+    select.disabled = true;
+    dialog.setAttribute("aria-busy","true");
+    let screened;
+    try {
+      screened = await screenBulkDuplicates(incoming,pending);
+    } catch {
+      showError("Impossible de vérifier ce fichier. Les MP3 déjà choisis restent conservés.");
+      return;
+    } finally {
+      busy = false;
+      select.disabled = false;
+      dialog.removeAttribute("aria-busy");
+    }
+    if (screened.error) { showError(screened.error); return; }
+    const result = mergeBulkTrackSelection(pending, screened.valid, plan.count);
+    updateSelection();
+    if (result.error) { showError(result.error); return; }
+    showError(screened.duplicates[0] || "");
+    if (pending.length === plan.count) await finishImport(plan);
+  });
+  updateCount();
+  dialog.showModal();
+}
+
+async function importMultipleTrackAudios(fileList, plan) {
+  const selectedFiles = Array.from(fileList || []);
+  const availableSlots = availableBulkTrackSlots();
+  if (!plan || selectedFiles.length !== plan.count || plan.count < 2 || plan.count > availableSlots) {
+    return {error:"Le nombre de fichiers ne correspond pas à la sélection. Aucun fichier importé."};
+  }
+  // Dernière barrière : une track déjà présente, même renommée, ne peut entrer deux fois.
+  const screened = await screenBulkDuplicates(selectedFiles,[]);
+  if (screened.error) return {error:screened.error};
+  if (screened.duplicates.length) return {error:screened.duplicates[0]};
+  // Rien n'est ajouté avant que tous les fichiers soient validés et lisibles.
+  for (const file of selectedFiles) {
+    const error = validateAudioFile(file);
+    if (error) return {error};
+  }
+  const prepared = [];
+  for (const file of selectedFiles) {
+    try {
+      const copy = await snapshotPackFile(file);
+      prepared.push({file:copy,duration:await readAudioDuration(copy)});
+    } catch {
+      return {error:"Impossible de lire le fichier : " + file.name + ". Aucun fichier importé."};
+    }
+  }
+  if (availableBulkTrackSlots() < prepared.length) return {error:"Le pack ne dispose plus d'assez de places."};
+  const blankIndexes = packData.tracks.map((track,index)=>isBlankTrack(track)?index:-1).filter(index=>index>=0);
+  prepared.forEach(({file,duration}) => {
+    const blankIndex = blankIndexes.shift();
+    const track = blankIndex !== undefined ? packData.tracks[blankIndex] : createEmptyTrack({coverFile:packData.identity.coverFile,coverMode:"pack"});
+    const index = blankIndex !== undefined ? blankIndex : packData.tracks.length;
+    track.title = titleFromAudioFile(file) || `Track ${index + 1}`;
+    track.audioFile = file;
+    track.duration = duration || 0;
+    track.isFree = plan.isFree;
+    track.price = plan.price;
+    track.coverFile = packData.identity.coverFile;
+    track.coverMode = "pack";
+    if (blankIndex === undefined) packData.tracks.push(track);
+  });
+  syncGlobalPriceFromTracks();
+  renderTracks();
+  await saveDraftNow();
+  return {count:prepared.length};
+}
 function renderTrackCard(track, index) {
-  const usesPackCover = trackUsesPackCover(track);
+  const flowCover = getEffectiveTrackCover(track);
+  const flowCoverUrl = flowCover ? createObjectUrl(flowCover) : "";
 
   return `
     <article class="track-card" data-track-index="${index}">
       <header class="track-card-header">
+        <div class="content-flow-cover" aria-hidden="true">${flowCoverUrl ? `<img src="${flowCoverUrl}" alt="">` : audioIcon()}</div>
         <div>
           <p>TRACK ${index + 1}</p>
           <h3 ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Nouvelle track ${index + 1}`)}</h3>
@@ -1390,7 +1690,7 @@ function renderTrackCard(track, index) {
       <div class="track-fields">
         <label class="field">
           <span>Titre de la track</span>
-          <div class="track-title-spacer" aria-hidden="true"></div>
+
           <input
             class="track-title"
             maxlength="70"
@@ -1401,7 +1701,7 @@ function renderTrackCard(track, index) {
         </label>
 
         <div class="field">
-          <span>Accès à la track</span>
+          <span>Prix de la track ${index + 1}</span>
 
           <div class="price-mode">
             <button type="button" class="price-mode-btn ${!track.isFree ? "active" : ""}" data-price-mode="paid">
@@ -1418,41 +1718,22 @@ function renderTrackCard(track, index) {
               type="text"
               inputmode="decimal"
               autocomplete="off"
-              placeholder="Entre 1 et 100"
+              placeholder="0,00" aria-label="Prix de la track en euros"
               value="${track.isFree ? "" : escapeHtml(track.price)}"
               ${track.isFree ? "disabled" : ""}
             >
-            <span>€</span>
+            <span class="content-price-currency" aria-hidden="true">€</span>
           </div>
 
           <small class="field-hint">
             Prix autorisé : de 1 € à 100 € par track.
           </small>
+          ${createPackPreV1Pricing ? `<small class="pre-v1-price-hint">Pré-V1 : le téléchargement reste gratuit. Le montant indiqué sera affiché comme prix prévu pour la V1.</small>` : ""}
           <small class="field-error" data-track-error="price"></small>
         </div>
       </div>
 
       <div class="track-upload-grid">
-        <div class="upload-section compact">
-          <div class="upload-heading track-cover-heading">
-            <div>
-              <h3>${usesPackCover ? "Cover du pack" : "Cover de la track"}</h3>
-            </div>
-            ${!usesPackCover ? `
-              <button type="button" class="use-pack-cover-btn">Cover du pack</button>
-            ` : ""}
-          </div>
-
-          ${renderImageDropzone(
-            `track-cover-${index}`,
-            track.coverFile,
-            "Dépose la cover",
-            "Image carrée · JPG, PNG ou WEBP"
-          )}
-
-          <small class="field-error" data-track-error="cover"></small>
-        </div>
-
         <div class="upload-section compact">
           <div class="upload-heading">
             <div>
@@ -1464,11 +1745,11 @@ function renderTrackCard(track, index) {
             `track-audio-${index}`,
             track.audioFile,
             track.duration,
-            track.coverFile,
+            flowCover,
             track.title || `Track ${index + 1}`
           )}
 
-          <small class="field-error" data-track-error="audio"></small>
+          <small class="field-error" data-track-error="audio"></small><small class="field-error" data-track-error="cover"></small>
         </div>
       </div>
     </article>
@@ -1506,7 +1787,7 @@ function renderImageDropzone(inputId, file, title, subtitle, asPackBook = false)
         <span class="cover-picker-action">
           <span class="cover-picker-camera">${cameraIcon()}</span>
           <span>
-            <strong>Changer la cover</strong>
+            <strong>Changer la pochette</strong>
             <small data-user-content>${escapeHtml(file.name)}</small>
           </span>
         </span>
@@ -1582,7 +1863,6 @@ function bindTrackCards() {
     const track = packData.tracks[index];
     const titleInput = card.querySelector(".track-title");
     const priceInput = card.querySelector(".track-price");
-    const coverInput = card.querySelector(`#track-cover-${index}`);
     const audioInput = card.querySelector(`#track-audio-${index}`);
     bindAudioPreview(card);
 
@@ -1626,31 +1906,6 @@ function bindTrackCards() {
       syncGlobalPriceFromTracks();
     });
 
-    coverInput.addEventListener("change", async () => {
-      const file = coverInput.files?.[0];
-      if (!file) return;
-
-      const error = await validateCoverImage(file);
-
-      if (error) {
-        showTrackError(card, "cover", error);
-        coverInput.value = "";
-        return;
-      }
-
-      track.coverMode = "custom";
-      track.coverFile = file;
-      clearTrackError(card, "cover");
-      renderTracks();
-    });
-
-    card.querySelector(".use-pack-cover-btn")?.addEventListener("click", () => {
-      track.coverMode = "pack";
-      track.coverFile = packData.identity.coverFile;
-      clearTrackError(card, "cover");
-      renderTracks();
-    });
-
     audioInput.addEventListener("change", async () => {
       const file = audioInput.files?.[0];
       if (!file) return;
@@ -1664,8 +1919,15 @@ function bindTrackCards() {
       }
 
       try {
+        const duplicate = await findDuplicateTrackAudio(file,index);
+        if (duplicate) {
+          showTrackError(card,"audio",duplicate);
+          audioInput.value = "";
+          return;
+        }
         const copy = await snapshotPackFile(file);
         track.audioFile = copy;
+        if (!track.title.trim()) track.title = titleFromAudioFile(copy) || `Track ${index + 1}`;
         track.listeningStart = 0;
         track.listeningEnd = null;
         track.duration = await readAudioDuration(copy);
@@ -1686,6 +1948,51 @@ function bindTrackCards() {
   });
 }
 
+function bindGlobalPriceEditor(total,syncPrice,renderEditor) {
+  globalPricePending = false;
+  const input = document.querySelector(".global-price-input");
+  const status = document.querySelector("[data-global-price-status]");
+  const confirm = document.querySelector(".validate-global-price");
+  function commit(value) {
+    if (packData.globalIsFree || !isValidGlobalPrice(value)) {
+      showFieldError("global-price", "Entre un prix valide entre " + PACK_MIN_PRICE + " € et " + PACK_MAX_PRICE + " €.");
+      return false;
+    }
+    packData.globalPriceCustomized = true;
+    packData.globalPrice = normalizePrice(value).toFixed(2);
+    globalPricePending = false;
+    renderEditor();
+    void saveDraftNow();
+    return true;
+  }
+  input?.addEventListener("input", () => {
+    globalPricePending = !isValidGlobalPrice(input.value) || normalizePrice(input.value) !== normalizePrice(packData.globalPrice);
+    if (status) status.textContent = globalPricePending ? "Prix non validé · Entrée ou Valider le prix" : (packData.globalPriceCustomized ? "Prix personnalisé" : "Prix automatique");
+    clearFieldError("global-price");
+    updateSteps();
+  });
+  // Aucun enregistrement lors de la perte de focus : un clic sur Réinitialiser reste intact.
+  input?.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      commit(input.value);
+    }
+  });
+  confirm?.addEventListener("click", () => { if (input) commit(input.value); });
+  document.querySelectorAll("[data-price-step]").forEach(button => button.addEventListener("click", () => {
+    const current = normalizePrice(packData.globalPrice) || total || PACK_MIN_PRICE;
+    commit(Math.min(PACK_MAX_PRICE,Math.max(PACK_MIN_PRICE,current + Number(button.dataset.priceStep))));
+  }));
+  document.querySelector(".reset-global-price")?.addEventListener("click", () => {
+    globalPricePending = false;
+    packData.globalPriceCustomized = false;
+    syncPrice();
+    renderEditor();
+    void saveDraftNow();
+  });
+  updateSteps();
+}
+
 function renderAudioPrice() {
   syncGlobalPriceFromTracks();
   const tracksTotal = calculateTracksTotal();
@@ -1694,7 +2001,7 @@ function renderAudioPrice() {
     : normalizePrice(packData.globalPrice);
 
   missionCard.innerHTML = `
-    <section class="step-panel">
+    <section class="step-panel sonara-global-price-flow">
       <header class="step-header">
         <p class="step-number">ÉTAPE 3 SUR 5</p>
         <h2>Prix du pack</h2>
@@ -1705,7 +2012,7 @@ function renderAudioPrice() {
         <strong class="global-price-preview">
           ${packData.globalIsFree ? "Gratuit" : `${displayedPrice.toFixed(2)} €`}
         </strong>
-        <small>Base automatique : ${tracksTotal.toFixed(2)} € · ${packData.tracks.length} morceau(x)</small>
+        <small>Base automatique : ${tracksTotal.toFixed(2)} € · ${packData.tracks.length} track(s)</small>
 
         <div class="global-price-control ${packData.globalIsFree ? "is-free" : ""}">
           <button type="button" class="global-price-step" data-price-step="-1" aria-label="Baisser le prix de 1 euro">−</button>
@@ -1724,6 +2031,10 @@ function renderAudioPrice() {
           <button type="button" class="global-price-step" data-price-step="1" aria-label="Augmenter le prix de 1 euro">+</button>
         </div>
 
+        <div class="global-price-manual-actions">
+          <button type="button" class="validate-global-price" ${packData.globalIsFree ? "disabled" : ""}>Valider le prix</button>
+          <small class="global-price-status" data-global-price-status role="status" aria-live="polite">${packData.globalIsFree ? "Gratuit" : packData.globalPriceCustomized ? "Prix personnalisé" : "Prix automatique"} · Entrée pour valider</small>
+        </div>
         <button type="button" class="reset-global-price" ${packData.globalIsFree ? "disabled" : ""}>
           Revenir au total automatique
         </button>
@@ -1753,42 +2064,7 @@ function renderAudioPrice() {
     </section>
   `;
 
-  const input = document.querySelector(".global-price-input");
-  const updateManualPrice = (nextValue) => {
-    const numeric = Math.min(PACK_MAX_PRICE, Math.max(PACK_MIN_PRICE, nextValue));
-    packData.globalIsFree = false;
-    packData.globalPriceCustomized = true;
-    packData.globalPrice = numeric.toFixed(2);
-    renderPrice();
-  };
-
-  document.querySelectorAll("[data-price-step]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const current = normalizePrice(packData.globalPrice) || tracksTotal || PACK_MIN_PRICE;
-      updateManualPrice(current + Number(button.dataset.priceStep));
-    });
-  });
-
-  input?.addEventListener("input", () => {
-    packData.globalPriceCustomized = true;
-    packData.globalPrice = normalizePriceInput(input.value);
-    clearFieldError("global-price");
-  });
-
-  input?.addEventListener("blur", () => {
-    const value = normalizePrice(input.value);
-    if (!Number.isFinite(value)) {
-      showFieldError("global-price", "Entre un prix valide.");
-      return;
-    }
-    updateManualPrice(value);
-  });
-
-  document.querySelector(".reset-global-price")?.addEventListener("click", () => {
-    packData.globalPriceCustomized = false;
-    syncGlobalPriceFromTracks();
-    renderPrice();
-  });
+  bindGlobalPriceEditor(tracksTotal,syncGlobalPriceFromTracks,renderAudioPrice);
 
   document.querySelector(".prev-btn").addEventListener("click", async () => {
     currentStep = 1;
@@ -1796,6 +2072,7 @@ function renderAudioPrice() {
   });
 
   document.querySelector(".next-btn").addEventListener("click", async () => {
+    if (globalPricePending) { showFieldError("global-price","Valide le prix saisi avec Entrée ou le bouton Valider le prix."); return; }
     if (!validateGlobalPrice()) return;
     currentStep = 3;
     render();
@@ -1810,7 +2087,7 @@ function renderResourcePrice() {
   const displayedPrice = packData.globalIsFree ? 0 : normalizePrice(packData.globalPrice);
 
   missionCard.innerHTML = `
-    <section class="step-panel">
+    <section class="step-panel sonara-global-price-flow">
       <header class="step-header">
         <p class="step-number">ÉTAPE 3 SUR 5</p>
         <h2>Prix du pack</h2>
@@ -1829,6 +2106,10 @@ function renderResourcePrice() {
           </div>
           <button type="button" class="global-price-step" data-price-step="1" aria-label="Augmenter le prix de 1 euro">+</button>
         </div>
+        <div class="global-price-manual-actions">
+          <button type="button" class="validate-global-price" ${packData.globalIsFree ? "disabled" : ""}>Valider le prix</button>
+          <small class="global-price-status" data-global-price-status role="status" aria-live="polite">${packData.globalIsFree ? "Gratuit" : packData.globalPriceCustomized ? "Prix personnalisé" : "Prix automatique"} · Entrée pour valider</small>
+        </div>
         <button type="button" class="reset-global-price" ${packData.globalIsFree ? "disabled" : ""}>Revenir au total automatique</button>
       </section>
 
@@ -1846,41 +2127,11 @@ function renderResourcePrice() {
     </section>
   `;
 
-  const input = document.querySelector(".global-price-input");
-  const updateManualPrice = (nextValue) => {
-    const numeric = Math.min(PACK_MAX_PRICE, Math.max(PACK_MIN_PRICE, nextValue));
-    packData.globalIsFree = false;
-    packData.globalPriceCustomized = true;
-    packData.globalPrice = numeric.toFixed(2);
-    renderResourcePrice();
-  };
+  bindGlobalPriceEditor(resourcesTotal,syncGlobalPriceFromResources,renderResourcePrice);
 
-  document.querySelectorAll("[data-price-step]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const current = normalizePrice(packData.globalPrice) || resourcesTotal || PACK_MIN_PRICE;
-      updateManualPrice(current + Number(button.dataset.priceStep));
-    });
-  });
-  input?.addEventListener("input", () => {
-    packData.globalPriceCustomized = true;
-    packData.globalPrice = normalizePriceInput(input.value);
-    clearFieldError("global-price");
-  });
-  input?.addEventListener("blur", () => {
-    const value = normalizePrice(input.value);
-    if (!Number.isFinite(value)) {
-      showFieldError("global-price", "Entre un prix valide.");
-      return;
-    }
-    updateManualPrice(value);
-  });
-  document.querySelector(".reset-global-price")?.addEventListener("click", () => {
-    packData.globalPriceCustomized = false;
-    syncGlobalPriceFromResources();
-    renderResourcePrice();
-  });
   document.querySelector(".prev-btn")?.addEventListener("click", () => { currentStep = 1; render(); });
   document.querySelector(".next-btn")?.addEventListener("click", () => {
+    if (globalPricePending) { showFieldError("global-price","Valide le prix saisi avec Entrée ou le bouton Valider le prix."); return; }
     if (!validateGlobalPrice()) return;
     currentStep = 3;
     render();
@@ -1897,7 +2148,22 @@ function previewTimeLabel(seconds) {
   return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2,"0")}`;
 }
 
+function createReviewTrackPlayer(track,index,full=false) {
+  const file=getEffectiveTrackCover(track);
+  const cover=file ? createObjectUrl(file) : "";
+  const attr=full?"data-listen":"data-preview-listen";
+  return '<div class="sonara-track-preview create-review-player"><div class="sonara-track-preview-main"><div class="sonara-track-cover has-cover">'+(cover?'<img src="'+escapeHtml(cover)+'" alt="">':'<span>'+audioIcon()+'</span>')+'<button type="button" class="sonara-preview-play is-play" '+attr+' aria-label="'+(full?"Écouter le réglage intégral":"Écouter les 30 secondes")+'"></button></div><div class="sonara-track-meta"><strong class="sonara-preview-title" data-user-content>'+escapeHtml(track.title || "Track "+(index+1))+'</strong><span>'+escapeHtml(artistProfile?.pseudo || "Artiste Sonara")+'</span><small>'+(full?"Écoute intégrale":"Extrait public · 30 s maximum")+'</small></div></div><div class="sonara-preview-progress-row"><span data-review-current>0:00</span><button type="button" class="sonara-preview-progress" data-review-seek aria-label="Déplacer la lecture"><span class="sonara-preview-progress-fill" data-review-fill></span></button><span data-review-duration>'+(full?previewTimeLabel(track.duration):"0:30")+'</span></div></div>';
+}
+
 // Preview settings are a Pre-V1 feature: no Stripe or commercial gate.
+function updateSonaraFlowRange(control) {
+  if (!control) return;
+  const min=Number(control.min)||0;
+  const max=Number(control.max)||0;
+  const value=Number(control.value)||0;
+  const percentage=max>min?Math.max(0,Math.min(100,(value-min)*100/(max-min))):0;
+  control.style.setProperty("--sonara-range-fill",percentage+"%");
+}
 function renderPreviewSettings() {
   const audioContent = isAudioContent();
   missionCard.innerHTML = `
@@ -1905,7 +2171,7 @@ function renderPreviewSettings() {
       <header class="step-header">
         <p class="step-number">ÉTAPE 4 SUR 5</p>
         <h2>Contrôle audio</h2>
-        <p>${audioContent ? "Règle séparément l’extrait public et l’écoute du morceau entier. Le téléchargement reste intact." : "Les aperçus audio concernent les packs musicaux uniquement."}</p>
+        <p>${audioContent ? "Règle séparément l’extrait public et l’écoute de la track entière. Le téléchargement reste intact." : "Les aperçus audio concernent les packs musicaux uniquement."}</p>
       </header>
       ${audioContent ? `<div class="create-preview-track-list">
         ${packData.tracks.map((track, index) => {
@@ -1915,7 +2181,7 @@ function renderPreviewSettings() {
           const start = Math.min(max, Math.max(0, Number(track.previewStart) || 0));
           const manual = track.previewMode === "manual";
           return `<article class="create-preview-track" data-preview-index="${index}">
-            <div class="create-preview-track-head"><strong ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Morceau ${index + 1}`)}</strong></div>
+            <div class="create-preview-track-head"><strong ${track.title ? "data-user-content" : ""}>${escapeHtml(track.title || `Track ${index + 1}`)}</strong></div>
             <details class="create-audio-panel" data-short-panel><summary>Temps fort <small>Extrait public · 30 s maximum</small></summary>
             <div class="create-preview-modes" role="group" aria-label="Sélection du temps fort">
               <label><input type="radio" name="previewMode_${index}" value="auto" ${manual ? "" : "checked"}> Laisser Sonara choisir</label>
@@ -1923,19 +2189,19 @@ function renderPreviewSettings() {
             </div>
             <div class="create-preview-manual" ${manual ? "" : "hidden"}>
               <div class="create-preview-time"><span>Début du passage</span><strong data-preview-label>${previewTimeLabel(start)} → ${previewTimeLabel(start + length)}</strong></div>
-              <input type="range" aria-label="Début du passage" data-preview-range min="0" max="${max}" step="0.1" value="${start}">
+              <input type="range" class="sonara-flow-range" aria-label="Début du passage" data-preview-range min="0" max="${max}" step="0.1" value="${start}">
               <label class="create-preview-seconds">Début (secondes) <input data-preview-number type="number" min="0" max="${max}" step="0.1" value="${start}"></label>
-              <button class="create-preview-listen" type="button" data-preview-listen>Écouter mes 30 secondes</button>
+              ${createReviewTrackPlayer(track,index)}
               <audio preload="none" data-preview-audio></audio>
             </div>
             <small class="create-preview-hint">${manual ? "Ton choix sera conservé à la publication. Le modérateur ne le remplacera pas." : "L'analyse automatique choisira le passage à la publication. La modération pourra l'ajuster."}</small>
             </details>
-            <details class="create-audio-panel" data-listening-panel><summary>Écoute intégrale <small>Début et fin du morceau</small></summary>
+            <details class="create-audio-panel" data-listening-panel><summary>Écoute intégrale <small>Début et fin de la track</small></summary>
               <p>Ces repères s’appliquent au lecteur Sonara Pack, sans modifier le fichier téléchargé.</p>
-              <label>Début <output data-start-label></output><input type="range" min="0" step="0.01" value="0" data-start disabled></label>
-              <label>Fin <output data-end-label></output><input type="range" min="0" step="0.01" value="0" data-end disabled></label>
-              <button class="create-preview-listen" type="button" data-listen>Écouter le réglage</button>
-              <button class="create-preview-listen" type="button" data-reset>Revenir au morceau entier</button>
+              <label class="sonara-flow-range-row">Début <output data-start-label></output><input type="range" class="sonara-flow-range" min="0" step="0.01" value="0" data-start disabled></label>
+              <label class="sonara-flow-range-row">Fin <output data-end-label></output><input type="range" class="sonara-flow-range" min="0" step="0.01" value="0" data-end disabled></label>
+              ${createReviewTrackPlayer(track,index,true)}
+              <button class="create-preview-listen" type="button" data-reset>Revenir à la track entière</button>
               <p data-listen-status aria-live="polite"></p>
               <audio preload="metadata" data-full-audio></audio>
             </details>
@@ -1969,6 +2235,8 @@ function renderPreviewSettings() {
       last.max = String(total);
       first.value = String(start);
       last.value = String(end);
+      updateSonaraFlowRange(first);
+      updateSonaraFlowRange(last);
       card.querySelector("[data-start-label]").textContent = timeLabel(start);
       card.querySelector("[data-end-label]").textContent = timeLabel(end);
       if (total) {
@@ -2001,10 +2269,23 @@ function renderPreviewSettings() {
       full.currentTime = track.listeningStart || 0;
       const status = card.querySelector("[data-listen-status]");
       status.textContent = "";
-      full.play().catch(() => { status.textContent = "Impossible de lire ce morceau."; });
+      full.play().catch(() => { status.textContent = "Impossible de lire cette track."; });
     });
-    full.addEventListener("play", () => { listen.textContent = "Mettre en pause"; });
-    for (const event of ["pause", "ended"]) full.addEventListener(event, () => { listen.textContent = "Écouter le réglage"; });
+    full.addEventListener("play", () => { listen.classList.remove("is-play");listen.classList.add("is-pause");listen.setAttribute("aria-label","Mettre en pause"); });
+    for (const event of ["pause", "ended"]) full.addEventListener(event, () => { listen.classList.remove("is-pause");listen.classList.add("is-play");listen.setAttribute("aria-label","Écouter le réglage intégral"); });
+    const fullVisual=listen.closest(".create-review-player");
+    const fullProgress=fullVisual.querySelector("[data-review-seek]");
+    const updateFullVisual=()=>{
+      const start=Number(track.listeningStart)||0,end=track.listeningEnd==null?duration():Number(track.listeningEnd);
+      const span=Math.max(.1,end-start),elapsed=Math.max(0,Math.min(span,full.currentTime-start));
+      fullVisual.querySelector("[data-review-current]").textContent=previewTimeLabel(elapsed);
+      fullVisual.querySelector("[data-review-duration]").textContent=previewTimeLabel(span);
+      fullVisual.querySelector("[data-review-fill]").style.width=100*elapsed/span+"%";
+    };
+    full.addEventListener("timeupdate",updateFullVisual);
+    full.addEventListener("loadedmetadata",updateFullVisual);
+    fullProgress.addEventListener("click",e=>{loadFull();const rect=fullProgress.getBoundingClientRect();const start=Number(track.listeningStart)||0,end=track.listeningEnd==null?duration():Number(track.listeningEnd);if(Number.isFinite(full.duration))full.currentTime=start+Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))*(end-start);});
+
     full.addEventListener("timeupdate", () => {
       if (track.listeningEnd != null && full.currentTime >= track.listeningEnd) full.pause();
     });
@@ -2020,6 +2301,7 @@ function renderPreviewSettings() {
       const start = Math.round(Math.max(0, Math.min(max, Number.isFinite(value) ? value : 0)) * 10) / 10;
       track.previewStart = start;
       range.value = input.value = String(start);
+      updateSonaraFlowRange(range);
       label.textContent = `${previewTimeLabel(start)} → ${previewTimeLabel(start + length)}`;
     };
     card.querySelectorAll(`input[name^="previewMode_"]`).forEach(radio => radio.addEventListener("change", () => {
@@ -2031,10 +2313,25 @@ function renderPreviewSettings() {
         : "L'analyse automatique choisira le passage à la publication. La modération pourra l'ajuster.";
       player.pause();
     }));
+    updateSonaraFlowRange(range);
     range.addEventListener("input", () => syncStart(range.value));
     input.addEventListener("change", () => syncStart(input.value));
-    card.querySelector("[data-preview-listen]").addEventListener("click", () => {
+    const shortPlay=card.querySelector("[data-preview-listen]");
+    const shortVisual=shortPlay.closest(".create-review-player");
+    const shortProgress=shortVisual.querySelector("[data-review-seek]");
+    const updateShortVisual=()=>{
+      const elapsed=Math.max(0,Math.min(length,player.currentTime-listenStart));
+      shortVisual.querySelector("[data-review-current]").textContent=previewTimeLabel(elapsed);
+      shortVisual.querySelector("[data-review-duration]").textContent=previewTimeLabel(length);
+      shortVisual.querySelector("[data-review-fill]").style.width=100*elapsed/Math.max(1,length)+"%";
+    };
+    player.addEventListener("play",()=>{shortPlay.classList.remove("is-play");shortPlay.classList.add("is-pause");shortPlay.setAttribute("aria-label","Mettre en pause");});
+    player.addEventListener("pause",()=>{shortPlay.classList.remove("is-pause");shortPlay.classList.add("is-play");shortPlay.setAttribute("aria-label","Écouter les 30 secondes");});
+    player.addEventListener("timeupdate",updateShortVisual);
+    shortProgress.addEventListener("click",e=>{if(!player.src)return;const rect=shortProgress.getBoundingClientRect();player.currentTime=listenStart+Math.max(0,Math.min(.999,(e.clientX-rect.left)/rect.width))*length;});
+    shortPlay.addEventListener("click", () => {
       if (!track.audioFile) return;
+      if(!player.paused){player.pause();return;}
       missionCard.querySelectorAll("audio").forEach(other => { if (other !== player) other.pause(); });
       if (!player.src) player.src = createObjectUrl(track.audioFile);
       player.pause();
@@ -2229,13 +2526,13 @@ const RIGHTS_EVIDENCE_EXTENSIONS = new Set([
 
 function renderTrackRightsCards() {
   if (!isAudioContent()) return "";
-  return `<section class="create-rights-tracks" aria-label="${escapeHtml(createPackTranslate("Droits sur les morceaux"))}">
-    <h3>${escapeHtml(createPackTranslate("Droits sur les morceaux"))}</h3>
-    <p>${escapeHtml(createPackTranslate("Pour chaque morceau, indique qui contrôle les droits. Aucun justificatif demandé par défaut."))}</p>
+  return `<section class="create-rights-tracks" aria-label="${escapeHtml(createPackTranslate("Droits sur les tracks"))}">
+    <h3>${escapeHtml(createPackTranslate("Droits sur les tracks"))}</h3>
+    <p>${escapeHtml(createPackTranslate("Pour chaque track, indique qui contrôle les droits. Aucun justificatif demandé par défaut."))}</p>
     ${packData.tracks.map((track, index) => {
       const rights = normalizeDraftTrackRightsInfo(track.rightsInfo);
       return `<div class="create-rights-track" data-track-rights-index="${index}">
-        <strong>${escapeHtml(track.title || `${createPackTranslate("Morceau")} ${index + 1}`)}</strong>
+        <strong>${escapeHtml(track.title || `${createPackTranslate("Track")} ${index + 1}`)}</strong>
         <label><span>${escapeHtml(createPackTranslate("Titularité des droits"))}</span>
           <select class="track-rights-status">
             <option value="controlled" ${rights.status === "controlled" ? "selected" : ""}>${escapeHtml(createPackTranslate("Je contrôle les droits nécessaires"))}</option>
@@ -2459,6 +2756,7 @@ function renderLicense() {
 
       <section class="final-summary create-license-final-summary">
         ${renderSummaryRow("Titre", packData.identity.title)}
+        ${isAudioContent() ? renderSummaryRow("Situation / Usage vidéo", creatorPackUsages[packData.identity.creatorUsage] || "À choisir") : ""}
         ${createPackV2StoreEnabled ? renderSummaryRow("Type de contenu", isAudioContent() ? "Audio" : (isMidiContent() ? "MIDI" : "Projet DAW")) : ""}
         ${renderSummaryRow(isAudioContent() ? "Tracks" : "Ressources", String(isAudioContent() ? packData.tracks.length : packData.resources.length))}
         ${createPackV2StoreEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
@@ -2467,6 +2765,8 @@ function renderLicense() {
       </section>
 
       <small class="field-error" data-error="license"></small>
+      ${isAudioContent() ? `<fieldset class="creator-pack-notice"><legend>Un pack pour les créateurs</legend><p>Avant l’envoi, confirme que le pack respecte les règles de publication.</p>
+      <label class="creator-pack-notice-check"><input id="creator-pack-attestation" type="checkbox" required><span>Je certifie que ce pack est conçu pour l’habillage vidéo / création de contenu et ne contient aucun tag vocal de producteur (producer tag).</span></label></fieldset>` : ""}
       <section class="submit-error" data-i18n-whole-text hidden></section>
 
       <div class="actions">
@@ -2503,6 +2803,11 @@ function renderLicense() {
       if (issues.length) { window.SonaraLocalLicenseValidation.show(form, issues, true); return; }
     }
     packData.rightsDeclarationAccepted = Boolean(form.elements.rightsDeclarationAccepted?.checked);
+    if (isAudioContent()) {
+      const attestation = document.getElementById("creator-pack-attestation");
+      if (!attestation.reportValidity()) return;
+      packData.creatorAttestation = attestation.checked;
+    }
     submitPack();
   });
 }
@@ -2886,6 +3191,7 @@ function buildFinalPack() {
   return {
     id: packId,
     title: packData.identity.title.trim(),
+    ...(isAudioContent() ? { pack_destination: "creator_pack", creator_usage: packData.identity.creatorUsage, creator_attestation: packData.creatorAttestation === true } : {}),
     artist: artistProfile.pseudo || "",
     artistId: artistProfile.accountId || artistProfile.id || "",
     accountId: artistProfile.accountId || artistProfile.id || "",
@@ -2990,6 +3296,11 @@ function validateIdentity() {
     valid = false;
   }
 
+  if (isAudioContent() && !Object.hasOwn(creatorPackUsages, packData.identity.creatorUsage)) {
+    showFieldError("identity-usage", "Choisis une situation pour le pack.");
+    valid = false;
+  }
+
   if (!packData.identity.coverFile) {
     showFieldError("identity-cover", "Ajoute la cover du pack.");
     valid = false;
@@ -3089,6 +3400,7 @@ function validateEverything() {
   if (
     !packData.identity.title.trim() ||
     !packData.identity.categorie ||
+    (isAudioContent() && !Object.hasOwn(creatorPackUsages, packData.identity.creatorUsage)) ||
     (createPackV2StoreEnabled && isAudioContent() && !["creators", "artists", "both"].includes(packData.identity.primaryAudience)) ||
     !packData.identity.coverFile
   ) {
@@ -3154,7 +3466,7 @@ function validateEverything() {
     });
     if (invalidRights !== -1) {
       return { valid: false, step: 4,
-        show: () => showFieldError("license", `Précise les droits tiers et confirme les autorisations pour le morceau ${invalidRights + 1}.`) };
+        show: () => showFieldError("license", `Précise les droits tiers et confirme les autorisations pour la track ${invalidRights + 1}.`) };
     }
   }
 
@@ -3411,6 +3723,7 @@ async function persistCurrentScreen() {
   if (currentStep === 0) {
     packData.identity.title = document.querySelector(".pack-title")?.value ?? packData.identity.title;
     packData.identity.categorie = document.querySelector(".pack-category")?.value ?? packData.identity.categorie;
+    packData.identity.creatorUsage = document.querySelector(".pack-usage")?.value ?? packData.identity.creatorUsage;
   }
 
   if (currentStep === 2 && isAudioContent()) {

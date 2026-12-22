@@ -579,7 +579,7 @@ function renderMyPacksStructure() {
 
     <div class="my-pack-loaded-content">
     <div class="my-pack-top-actions">
-      <button class="my-pack-back" type="button">Retourner au dashboard</button>
+      <button class="my-pack-back" type="button"><i data-lucide="arrow-left"></i><span>Retourner au dashboard</span></button>
       <section class="my-pack-toolbar">
         <button type="button" class="my-pack-selection-toggle" aria-expanded="false">
           <i data-lucide="list-checks"></i>
@@ -705,6 +705,8 @@ async function initializeMyPacks() {
   const load = async () => {
     const data = await fetchMyPacksOverview(updateMyPackLoading);
     currentPacks = data.packs || [];
+    const artistImage = profile.artistImage || profile.artistProfile?.imageProfile || profile.imageProfile || profile.profileImage || currentPacks.find(p=>p.imageProfile)?.imageProfile;
+    if(artistImage) document.body.style.setProperty("--my-pack-artist-bg","url("+JSON.stringify(myPackMediaUrl(artistImage))+")");
     selected.clear();
 
     const commercialActive = data.commercialState?.paymentsActive === true;
