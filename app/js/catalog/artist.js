@@ -205,9 +205,8 @@ function flattenArtistTracks(packs = []) {
         pack,
         referenceDate: Date.parse(
           pack.publishedAt ||
-          pack.moderatedAt ||
-          pack.updatedAt ||
           pack.createdAt ||
+          pack.moderatedAt ||
           ""
         ) || 0
       });
@@ -302,8 +301,16 @@ function artistTrackScore(entry) {
 
 function artistBestTracks(entries) {
   const now = new Date();
-  const monthly = entries.filter(e => { const d = new Date(e.referenceDate); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(); });
-  return [...(monthly.length ? monthly : entries)].sort((a,b) => artistTrackScore(b) - artistTrackScore(a) || b.referenceDate - a.referenceDate);
+  const isCurrentMonth = (entry) => {
+    const date = new Date(entry.referenceDate);
+    return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+  };
+  // Favoriser les sorties du mois sans retirer le reste de la discographie.
+  return [...entries].sort((a, b) =>
+    Number(isCurrentMonth(b)) - Number(isCurrentMonth(a)) ||
+    artistTrackScore(b) - artistTrackScore(a) ||
+    b.referenceDate - a.referenceDate
+  );
 }
 
 // Same source of artist credit as Pack.js / Library.js, never the pack title.
