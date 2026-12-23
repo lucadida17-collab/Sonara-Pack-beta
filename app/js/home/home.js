@@ -23,28 +23,13 @@ const HOME_RAIL_ITEM_LIMIT = 12;
 const HOME_RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const HOME_RECENT_LIMIT = 12;
 
+// Une nouveauté correspond à la première publication du pack, jamais à une retouche.
 function getHomeContentTimestamp(pack = {}) {
-  const packValue =
-    pack?.updatedAt ||
-    pack?.publishedAt ||
-    pack?.moderatedAt ||
-    pack?.createdAt ||
-    "";
-  const packTimestamp = Date.parse(packValue);
-  const timestamps = [Number.isFinite(packTimestamp) ? packTimestamp : 0];
-
-  for (const track of Array.isArray(pack?.tracks) ? pack.tracks : []) {
-    const trackValue =
-      track?.updatedAt ||
-      track?.publishedAt ||
-      track?.createdAt ||
-      track?.addedAt ||
-      "";
-    const trackTimestamp = Date.parse(trackValue);
-    if (Number.isFinite(trackTimestamp)) timestamps.push(trackTimestamp);
+  for (const date of [pack?.publishedAt, pack?.createdAt, pack?.moderatedAt]) {
+    const timestamp = Date.parse(date);
+    if (Number.isFinite(timestamp)) return timestamp;
   }
-
-  return Math.max(...timestamps);
+  return 0;
 }
 
 function getHomeNoveltyBaseline() {
@@ -471,25 +456,7 @@ function createHomeDistribution(rawPacks = []) {
         pack?.moderationHidden !== true &&
         ["", "audio"].includes(String(pack?.contentType || "").trim().toLowerCase())
       )
-      .sort((a, b) => {
-        const aDate = Date.parse(
-          a?.publishedAt ||
-          a?.moderatedAt ||
-          a?.updatedAt ||
-          a?.createdAt ||
-          ""
-        ) || 0;
-
-        const bDate = Date.parse(
-          b?.publishedAt ||
-          b?.moderatedAt ||
-          b?.updatedAt ||
-          b?.createdAt ||
-          ""
-        ) || 0;
-
-        return bDate - aDate;
-      });
+      .sort((a, b) => getHomeContentTimestamp(b) - getHomeContentTimestamp(a));
 
   return {
     version: "fallback",
@@ -1525,17 +1492,10 @@ function escapeHomeHtml(value = "") {
 function getHomeSectionBackdrop(section) {
   if (!Array.isArray(section?.items) || ["artists", "tracks"].includes(section.kind)) return "";
 
-  const publishedTime = (pack) => {
-    for (const date of [pack.publishedAt, pack.createdAt, pack.moderatedAt]) {
-      const timestamp = Date.parse(date);
-      if (Number.isFinite(timestamp)) return timestamp;
-    }
-    return 0;
-  };
   const packs = section.items.filter((item) => item && !item.isAutoPlaylist);
   const featured = section.kind === "recent"
     ? packs.reduce((current, pack) =>
-        !current || publishedTime(pack) > publishedTime(current) ? pack : current, null)
+        !current || getHomeContentTimestamp(pack) > getHomeContentTimestamp(current) ? pack : current, null)
     : packs[0];
   if (!featured) return "";
 

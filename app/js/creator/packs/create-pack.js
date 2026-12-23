@@ -808,7 +808,7 @@ function renderIdentity() {
           "pack-cover-input",
           packData.identity.coverFile,
           "Ajouter une pochette",
-          "Sélectionnez une image · format carré · 600 × 600 px minimum",
+          "Carré ou paysage (recadrage automatique) · 600 × 600 px minimum",
           true
         )}
 
@@ -904,24 +904,27 @@ function renderIdentity() {
     clearFieldError("identity-category");
   });
 
+  let coverSelection = 0;
+  let coverPending = false;
   coverInput.addEventListener("change", async () => {
     const file = coverInput.files?.[0];
     if (!file) return;
-
-    const error = await validateCoverImage(file);
-
-    if (error) {
-      showFieldError("identity-cover", error);
-      coverInput.value = "";
-      return;
-    }
-
+    const selection = ++coverSelection;
+    coverPending = true;
+    clearFieldError("identity-cover");
     try {
-      packData.identity.coverFile = await snapshotPackFile(file);
-    } catch {
-      showFieldError("identity-cover", "Impossible de lire la pochette : " + file.name + ".");
+      const prepared = await prepareCoverImage(file);
+      if (selection !== coverSelection || !coverInput.isConnected) return;
+      const snapshot = await snapshotPackFile(prepared);
+      if (selection !== coverSelection || !coverInput.isConnected) return;
+      packData.identity.coverFile = snapshot;
+    } catch (error) {
+      if (selection !== coverSelection || !coverInput.isConnected) return;
+      showFieldError("identity-cover", error?.message || "Impossible de lire la pochette.");
       coverInput.value = "";
       return;
+    } finally {
+      if (selection === coverSelection) coverPending = false;
     }
     syncInheritedTrackCovers();
     syncInheritedResourceCovers();
@@ -930,7 +933,7 @@ function renderIdentity() {
   });
 
   document.querySelector(".next-btn").addEventListener("click", async () => {
-    if (!validateIdentity()) return;
+    if (coverPending || !validateIdentity()) return;
 
     syncInheritedTrackCovers();
     currentStep = 1;
@@ -1103,7 +1106,7 @@ function renderResources() {
                   `resource-cover-${index}`,
                   coverFile,
                   "Dépose la cover",
-                  "Image carrée · JPG, PNG ou WEBP"
+                  "Carré ou paysage · recadrage automatique · JPG, PNG ou WEBP"
                 )}
                 <small class="field-error" data-resource-error="cover"></small>
               </div>
@@ -1215,18 +1218,23 @@ function renderResources() {
     });
 
     card.querySelector(`#resource-cover-${index}`)?.addEventListener("change", async (event) => {
-      const file = event.currentTarget.files?.[0];
+      const input = event.currentTarget;
+      const file = input.files?.[0];
       if (!file) return;
-      const error = await validateCoverImage(file);
-      if (error) {
+      try {
+        const prepared = await prepareCoverImage(file);
+        if (!input.isConnected || input.files?.[0] !== file) return;
+        const snapshot = await snapshotPackFile(prepared);
+        if (!input.isConnected || input.files?.[0] !== file) return;
+        resource.coverFile = snapshot;
+        resource.coverMode = "custom";
+        renderResources();
+      } catch (error) {
+        if (!input.isConnected || input.files?.[0] !== file) return;
         const errorRoot = card.querySelector('[data-resource-error="cover"]');
-        if (errorRoot) errorRoot.textContent = error;
-        event.currentTarget.value = "";
-        return;
+        if (errorRoot) errorRoot.textContent = error?.message || "Impossible de lire la pochette.";
+        input.value = "";
       }
-      resource.coverMode = "custom";
-      resource.coverFile = file;
-      renderResources();
     });
 
     card.querySelector(".visibility-v2-use-pack-cover")?.addEventListener("click", () => {
@@ -3501,45 +3509,51 @@ function validateImageFile(file) {
   return "";
 }
 
-async function validateCoverImage(file) {
+// La pochette envoyée (pas seulement son aperçu) est mise au format carré.
+async function prepareCoverImage(file) {
   const fileError = validateImageFile(file);
-  if (fileError) return fileError;
+  if (fileError) throw new Error(fileError);
 
+  const url = URL.createObjectURL(file);
   try {
-    const dimensions = await readImageDimensions(file);
-    const ratio = dimensions.width / dimensions.height;
-
-    if (dimensions.width < 600 || dimensions.height < 600) {
-      return "Choisis une image d’au moins 600 × 600 px.";
+    const image = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Cette image ne peut pas être lue."));
+      img.src = url;
+    });
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    if (width < 600 || height < 600) {
+      throw new Error("Choisis une image d’au moins 600 × 600 px.");
     }
-
-    if (ratio < 0.92 || ratio > 1.08) {
-      return "La cover doit être carrée.";
+    if (width < height) {
+      throw new Error("Format portrait ou mobile refusé. Choisis une image carrée ou paysage.");
     }
-  } catch {
-    return "Cette image ne peut pas être lue.";
+    if (width === height) return file;
+
+    // Recadrage centré, sans étirer ni déformer l'illustration.
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Impossible d’adapter cette pochette.");
+    let size = Math.min(height, 2048);
+    while (true) {
+      canvas.width = canvas.height = size;
+      context.drawImage(image, (width - height) / 2, 0, height, height, 0, 0, size, size);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, file.type, 0.94));
+      if (!blob) throw new Error("Impossible d’adapter cette pochette.");
+      if (blob.size > 0 && blob.size <= MAX_IMAGE_SIZE) {
+        const extension = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[blob.type];
+        if (!extension) throw new Error("Format de pochette non pris en charge.");
+        const name = file.name.replace(/\.[^.]+$/, "") + "." + extension;
+        return new File([blob], name, { type: blob.type, lastModified: file.lastModified });
+      }
+      if (size === 600) throw new Error("Cette pochette adaptée dépasse 8 Mo.");
+      size = Math.max(600, Math.floor(size * 0.8));
+    }
+  } finally {
+    URL.revokeObjectURL(url);
   }
-
-  return "";
-}
-
-function readImageDimensions(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ width: image.naturalWidth, height: image.naturalHeight });
-    };
-
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("Image illisible"));
-    };
-
-    image.src = url;
-  });
 }
 
 function validateAudioFile(file) {
