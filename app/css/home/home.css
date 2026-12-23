@@ -3276,6 +3276,40 @@ body.home .home-track-preview:focus-visible, body.home .home-track-action:focus-
   body.home .home-track-grid { grid-auto-columns: minmax(270px, 100%); }
 }
 
-/* Top Tracks: one full-width horizontal row, not stacks of three. */
-body.home .home-track-grid, body.home.home-local-v1 .home-track-grid {display:grid;grid-template-rows:auto;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns: minmax(0,100%);overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;gap:12px;min-width:0;width:100%;padding-bottom:4px;}
-body.home .home-track-grid .home-track-card {scroll-snap-align:start;width:100%;}
+/* Top Tracks: four horizontal pages, three Sonara Flow rows per page. */
+body.home .home-track-grid,
+body.home.home-local-v1 .home-track-grid {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+body.home .home-track-grid::-webkit-scrollbar { display: none; }
+body.home .home-track-column {
+  flex: 0 0 calc(100% - 12px);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  scroll-snap-align: start;
+}
+body.home .home-track-column:last-child { flex-basis: 100%; }
+body.home .home-track-grid .home-track-card { scroll-snap-align: none; width: 100%; min-width: 0; }
+@media (width < 900px) {
+  body.home .home-track-grid .home-track-card {
+    grid-template-columns: 18px 56px minmax(0, 1fr) max-content;
+    padding-inline: 5px;
+  }
+}
+@media (width < 360px) {
+  body.home .home-track-grid .home-track-card { grid-template-columns: 16px 48px minmax(0, 1fr) max-content; gap: 5px; }
+  body.home .home-track-grid .home-track-cover { width: 48px; height: 48px; }
+}

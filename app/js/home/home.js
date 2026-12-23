@@ -1359,8 +1359,14 @@ function createQuickTrackCard(track = {}, index = 0) {
     const source = packId && trackId
       ? `${API_URL}/api/media/preview/${encodeURIComponent(packId)}/${encodeURIComponent(trackId)}`
       : "";
-    const adjacent = direction => { const row = card[direction]; if (!row) return null; return () => { row.scrollIntoView({block:"nearest",inline:"nearest"}); row.querySelector(".home-track-preview")?.click(); }; };
-    toggleHomeQuickPreview(previewButton, title.textContent, source, limit, adjacent("nextElementSibling"), {cover:imageUrl,artist:artist.textContent}, adjacent("previousElementSibling"));
+    const adjacent = direction => {
+      const rail = card.closest(".home-track-grid");
+      const rows = rail ? [...rail.querySelectorAll(".home-track-card")] : [];
+      const row = rows[rows.indexOf(card) + direction];
+      if (!row) return null;
+      return () => { row.closest(".home-track-column")?.scrollIntoView({block:"nearest",inline:"start",behavior:"smooth"}); row.querySelector(".home-track-preview")?.click(); };
+    };
+    toggleHomeQuickPreview(previewButton, title.textContent, source, limit, adjacent(1), {cover:imageUrl,artist:artist.textContent}, adjacent(-1));
   });
 
   const action = document.createElement("button");
@@ -1485,8 +1491,13 @@ function renderSectionCards(
   }
 
   if (section?.kind === "tracks") {
-    items.forEach((track, index) => {
-      row.appendChild(createQuickTrackCard(track, index));
+    items.slice(0, 12).forEach((track, index) => {
+      if (index % 3 === 0) {
+        const column = document.createElement("div");
+        column.className = "home-track-column";
+        row.appendChild(column);
+      }
+      row.lastElementChild.appendChild(createQuickTrackCard(track, index));
     });
     return;
   }

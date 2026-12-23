@@ -2766,7 +2766,9 @@ function renderLicense() {
 
       <small class="field-error" data-error="license"></small>
       ${isAudioContent() ? `<fieldset class="creator-pack-notice"><legend>Un pack pour les créateurs</legend><p>Avant l’envoi, confirme que le pack respecte les règles de publication.</p>
-      <label class="creator-pack-notice-check"><input id="creator-pack-attestation" type="checkbox" required><span>Je certifie que ce pack est conçu pour l’habillage vidéo / création de contenu et ne contient aucun tag vocal de producteur (producer tag).</span></label></fieldset>` : ""}
+      <label class="creator-pack-notice-check"><input id="creator-pack-attestation" type="checkbox" required><span>Je certifie que ce pack est conçu pour l’habillage vidéo / création de contenu et ne contient aucun tag vocal de producteur (producer tag).</span></label>
+      <label class="creator-pack-notice-check"><input id="creator-content-id-attestation" type="checkbox" required><span>Je certifie qu’aucune track de ce pack n’est inscrite à YouTube Content ID ou à un autre système de revendication automatique, et je m’engage à ne pas l’y inscrire tant que des licences Sonara restent valides.</span></label>
+      <p>En cas de revendication, le créateur pourra signaler le pack à la modération. Une fausse déclaration pourra entraîner une suspension du pack.</p></fieldset>` : ""}
       <section class="submit-error" data-i18n-whole-text hidden></section>
 
       <div class="actions">
@@ -2807,6 +2809,9 @@ function renderLicense() {
       const attestation = document.getElementById("creator-pack-attestation");
       if (!attestation.reportValidity()) return;
       packData.creatorAttestation = attestation.checked;
+      const contentIdAttestation = document.getElementById("creator-content-id-attestation");
+      if (!contentIdAttestation.reportValidity()) return;
+      packData.contentIdAttestation = contentIdAttestation.checked;
     }
     submitPack();
   });
@@ -3191,7 +3196,7 @@ function buildFinalPack() {
   return {
     id: packId,
     title: packData.identity.title.trim(),
-    ...(isAudioContent() ? { pack_destination: "creator_pack", creator_usage: packData.identity.creatorUsage, creator_attestation: packData.creatorAttestation === true } : {}),
+    ...(isAudioContent() ? { pack_destination: "creator_pack", creator_usage: packData.identity.creatorUsage, creator_attestation: packData.creatorAttestation === true, content_id_attestation: packData.contentIdAttestation === true } : {}),
     artist: artistProfile.pseudo || "",
     artistId: artistProfile.accountId || artistProfile.id || "",
     accountId: artistProfile.accountId || artistProfile.id || "",
@@ -3459,6 +3464,9 @@ function validateEverything() {
   }
 
   if (isAudioContent()) {
+    if (packData.contentIdAttestation !== true) {
+      return { valid: false, step: 4, show: () => showFieldError("license", "Confirme la déclaration Content ID avant l’envoi.") };
+    }
     const invalidRights = packData.tracks.findIndex(track => {
       const rights = normalizeDraftTrackRightsInfo(track.rightsInfo);
       return rights.status === "third_party" &&

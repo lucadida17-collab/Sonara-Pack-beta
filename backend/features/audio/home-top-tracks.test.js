@@ -78,3 +78,20 @@ test("cover-based Sonara Flow exposes the click target and row state", () => {
   assert.match(code,/cover\.append\(previewButton\)/); assert.match(code,/card\.append\(number, cover, copy, action\)/);
   assert.match(code,/closest\?\.\("\.home-track-card"\)/);
 });
+test("Top Tracks: exactly four groups of three, preserving ordering and partial groups", () => {
+  const start = code.indexOf("function renderSectionCards(");
+  const end = code.indexOf("function escapeHomeHtml(", start);
+  const make = () => ({children:[], appendChild(child) { this.children.push(child); }, get lastElementChild() { return this.children.at(-1); }});
+  const render = vm.runInNewContext(code.slice(start,end) + ";renderSectionCards", {
+    HOME_RAIL_ITEM_LIMIT:12, document:{createElement:make}, createQuickTrackCard:(track,index)=>({track,index})
+  });
+  const rail = make();
+  render(rail,{kind:"tracks",items:Array.from({length:15},(_,i)=>i)});
+  assert.equal(rail.children.length,4);
+  assert.deepEqual(rail.children.map(group=>group.children.length),[3,3,3,3]);
+  assert.deepEqual(rail.children.flatMap(group=>group.children.map(c=>c.track)),Array.from({length:12},(_,i)=>i));
+  const short = make();
+  render(short,{kind:"tracks",items:[1,2,3,4,5]});
+  assert.deepEqual(short.children.map(group=>group.children.length),[3,2]);
+  assert.match(code,/rail.querySelectorAll\("\.home-track-card"\)/);
+});

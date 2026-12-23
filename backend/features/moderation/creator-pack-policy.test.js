@@ -202,3 +202,18 @@ test("Mongo situation route writes validated metadata only, never overwrites tra
   assert.equal(updates[0].update.$set.tracks,undefined);
   assert.equal(updates[0].update.$set.creator_track_usages[0].trackId,"t1");
 });
+
+test("Content ID: confirmation stricte et preuve datee par le serveur", () => {
+  const {recordContentIdAttestation, CONTENT_ID_ATTESTATION_VERSION} = require("./creator-pack-policy");
+  for (const value of [undefined, false, "true", 1]) {
+    const candidate = {...pack, content_id_attestation:value, content_id_attestation_record:{accepted:true}};
+    assert.equal(recordContentIdAttestation(candidate).code, "PACK_CONTENT_ID_ATTESTATION_REQUIRED");
+    assert.equal(candidate.content_id_attestation_record, undefined);
+  }
+  const candidate = {...pack,content_id_attestation:true,content_id_attestation_record:{acceptedAt:"fake"}};
+  const now = new Date("2026-12-23T07:00:00Z");
+  assert.equal(recordContentIdAttestation(candidate, now), null);
+  assert.deepEqual(candidate.content_id_attestation_record,{accepted:true,version:CONTENT_ID_ATTESTATION_VERSION,acceptedAt:now.toISOString()});
+  assert.equal(recordContentIdAttestation({...candidate,tracks:[{rightsInfo:{management:"content_id"}}]}).code,"PACK_CONTENT_ID_CONFLICT");
+  assert.equal(isCreatorCataloguePack(pack), true);
+});

@@ -991,7 +991,12 @@ async function validatePendingPackRequest(req) {
   if (String(pack.contentType || "audio").toLowerCase() === "audio") {
     const issue = creatorPackPolicy.publicationIssue(pack);
     if (issue) return { valid: false, status: 422, ...issue };
+    const contentIdIssue = creatorPackPolicy.recordContentIdAttestation(pack);
+    if (contentIdIssue) return { valid:false, status:422, ...contentIdIssue };
     pack.pack_destination = creatorPackPolicy.CREATOR;
+  } else {
+    delete pack.content_id_attestation;
+    delete pack.content_id_attestation_record;
   }
   delete pack.description;
 

@@ -21,7 +21,7 @@ function isPublicImageKey(key) {
 }
 function publicPackMetadata(pack) {
   const safe={...pack};
-  for (const key of ["downloadZip","fileKey","creationEvidence","creationEvidenceKinds","creationProcess","humanModeration","technicalModerationSignals","stripeAccountId","stripeCustomerId","bankAccount","bankDetails","moderationInternalNote","originalFileHash"]) delete safe[key];
+  for (const key of ["downloadZip","fileKey","content_id_attestation_record","creationEvidence","creationEvidenceKinds","creationProcess","humanModeration","technicalModerationSignals","stripeAccountId","stripeCustomerId","bankAccount","bankDetails","moderationInternalNote","originalFileHash"]) delete safe[key];
   delete safe.rightsDeclarationReviewRequired;
   delete safe.rightsReviewRequired;
   delete safe.sonaraFullUrl;

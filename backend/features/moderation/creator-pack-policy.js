@@ -40,6 +40,17 @@ function publicationIssue(pack, { requireAttestation = true } = {}) {
   return null;
 }
 
+const CONTENT_ID_ATTESTATION_VERSION = "2026-12-23-v1";
+function recordContentIdAttestation(pack, now = new Date()) {
+  // Never trust a client-supplied timestamp or policy version.
+  delete pack.content_id_attestation_record;
+  if (pack.content_id_attestation !== true)
+    return { code: "PACK_CONTENT_ID_ATTESTATION_REQUIRED", message: "Confirme que les tracks ne sont pas inscrites à Content ID ni à un autre système de revendication automatique." };
+  if (Array.isArray(pack.tracks) && pack.tracks.some(track => track?.rightsInfo?.management === "content_id"))
+    return { code: "PACK_CONTENT_ID_CONFLICT", message: "Une track est déclarée sous gestion Content ID. Retire cette inscription avant de publier." };
+  pack.content_id_attestation_record = { accepted: true, version: CONTENT_ID_ATTESTATION_VERSION, acceptedAt: now.toISOString() };
+  return null;
+}
 function isCreatorCataloguePack(pack) {
   return pack?.status === "approved" && String(pack.contentType || "audio").toLowerCase() === "audio" &&
     pack.pack_destination === CREATOR && !publicationIssue(pack);
@@ -78,4 +89,4 @@ function setPackSituation(pack, usage, attestation, trackUsages) {
   if (trackUsages !== undefined) pack.creator_track_usages = candidate.creator_track_usages;
   return null;
 }
-module.exports = { USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, catalogueTrackUsages, setPackSituation };
+module.exports = { recordContentIdAttestation, CONTENT_ID_ATTESTATION_VERSION, USAGES, CREATOR, ARTIST_BEAT, REPORT_LABEL, publicationIssue, isCreatorCataloguePack, validUsage, catalogueUsageIds, catalogueTrackUsages, setPackSituation };
