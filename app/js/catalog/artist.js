@@ -264,6 +264,33 @@ function renderArtistRewardTitle(profile = {}) {
   return `<p class="artist-public-reward-title sonara-pioneer-badge">${renderArtistRewardBadge(profile, true)}<span>${artistEscape(reward.title)}</span></p>`;
 }
 
+function applyArtistProfileBackdrop(profile = {}) {
+  const section = artistContent.closest(".main-content");
+  if (!section) return;
+  section.querySelector(".artist-profile-backdrop")?.remove();
+  section.classList.remove("has-artist-backdrop");
+  const source = artistFilePath(profile.avatar || profile.imageProfile || profile.imageArtist);
+  if (!source) return;
+  const layer = document.createElement("div");
+  layer.className = "artist-profile-backdrop";
+  layer.setAttribute("aria-hidden", "true");
+  const image = document.createElement("img");
+  image.alt = "";
+  image.decoding = "async";
+  image.addEventListener("load", () => {
+    if (layer.isConnected) section.classList.add("has-artist-backdrop");
+  }, { once: true });
+  image.addEventListener("error", () => {
+    if (layer.isConnected) {
+      section.classList.remove("has-artist-backdrop");
+      layer.remove();
+    }
+  }, { once: true });
+  layer.append(image);
+  section.prepend(layer);
+  image.src = source;
+}
+
 function renderArtistPhoto(profile) {
   const image = artistFilePath(
     profile.avatar || profile.imageProfile || profile.imageArtist
@@ -501,6 +528,7 @@ async function setupArtistFollow() {
 }
 
 function renderArtistPage() {
+  applyArtistProfileBackdrop(publicArtist);
   const tracks = flattenArtistTracks(artistPacks);
   const discoveryPacks = resolveDiscoveryPacks(
     artistCatalogue,
