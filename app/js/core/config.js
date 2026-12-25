@@ -42,7 +42,7 @@
       const data = await response.json();
       if (data.environment !== "test" || !Array.isArray(data.packs)) throw Error("Catalogue non TEST");
       return data.packs.filter(p => p && p.id && p.contentType === "audio").map(p => ({
-        ...p,status:"approved",coverPack:API+"/api/media/cover/"+encodeURIComponent(p.id),artistProfile:{pseudo:p.artist,biography:p.artistBiography,imageProfile:p.artistAvatar},tracks:(p.tracks||[]).map(t=>({...t,audioName:t.previewAudioUrl || t.audioName || "",previewStart:0,previewAnalysisVersion:1,previewDuration:Math.min(30,Number(t.previewDuration)||30)}))
+        ...p,status:"approved",coverPack:API+"/api/media/cover/"+encodeURIComponent(p.id),artistId:"public-artist:"+p.artist,artistProfile:{accountId:"public-artist:"+p.artist,pseudo:p.artist,biography:p.artistBiography,imageProfile:p.artistAvatar},tracks:(p.tracks||[]).map(t=>({...t,audioName:t.previewAudioUrl || t.audioName || "",previewStart:0,previewAnalysisVersion:1,previewDuration:Math.min(30,Number(t.previewDuration)||30)}))
       }));
     }).catch(error => { catalogue = null; throw error; });
     return catalogue;
@@ -63,10 +63,16 @@
     if (p === "/api/profile/"+id+"/announcements") return json({lastSeenHomeAnnouncement:"PRE_V1_1",lastSeenCreatorAnnouncement:"PRE_V1_1"});
     if (p === "/api/creator/packs/"+id) return json({packs:[],stats:{packCount:0,revenue:0}});
     if (p === "/api/creator/missions/"+id) return json({missions:[],dynamicEngineEnabled:false});
-    if (/^\/api\/users\/test-visit-(?:creator|artist)$/.test(p)) return json(profile);
+    if (p === "/api/users/"+id) return json({account:profile});
     if (p === "/api/auto-playlists") return json({playlists:[]});
     if (p === "/api/packs") {
-      try { let packs = await safeCatalogue(); const requested=url.searchParams.get("packId"); if(requested) packs=packs.filter(pack=>String(pack.id)===requested); return json(packs); }
+      try {
+        let packs = await safeCatalogue();
+        const requested=url.searchParams.get("packId");
+        if(requested) packs=packs.filter(pack=>String(pack.id)===requested);
+        if(url.searchParams.get("surface")==="creator_explorer") return json({packs,creatorUsages:{cinematic_emotion:"Cinématique & Émotion",vlog_lifestyle:"Vlog & Lifestyle",documentary_suspense:"Documentaire & Suspense",urban_energy:"Urbain & Énergie",podcast_chill:"Podcast & Chill",gaming_tech:"Gaming & Tech",intro_transition:"Intro & Transition"}});
+        return json(packs);
+      }
       catch { return json([],503); }
     }
     if (/^\/api\/public\/catalog\//.test(p) || /^\/api\/media\/(?:preview|cover)\//.test(p)) return realFetch(url.href,{method,credentials:"omit",cache:"no-store"});

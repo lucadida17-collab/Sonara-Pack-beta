@@ -500,7 +500,7 @@ app.use(
 // Visite TEST : uniquement des extraits de packs approuvés et leurs pochettes.
 // Aucune URL de morceau intégral, aucun jeton de lecture, aucune pièce privée.
 if (reviewActive()) {
-  const {createPrivateMedia,isPublicImageKey}=require("./backend/security/private-media");
+  const {createPrivateMedia,isPublicImageKey,normalizedKey}=require("./backend/security/private-media");
   const approvedAudio = {status:"approved",moderationHidden:{$ne:true}};
   const reviewMedia=createPrivateMedia({
     readPacks:async()=>packsCollection.find(approvedAudio).toArray(),
@@ -513,11 +513,12 @@ if (reviewActive()) {
   app.get("/api/media/cover/:packId",async(req,res)=>{
     try{
       const pack=await packsCollection.findOne({...approvedAudio,id:String(req.params.packId)},{projection:{coverPack:1}});
-      const key=normalizePackR2Key(pack?.coverPack);
+      const key=normalizedKey(pack?.coverPack);
       if(!key||!isPublicImageKey(key))return res.status(404).end();
       const result=await r2.send(new GetObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}));
-      if(!/^image\/(?:png|jpeg|webp|gif|avif)$/i.test(String(result.ContentType||"")))return res.status(404).end();
-      res.setHeader("Content-Type",result.ContentType);
+      const mime=({"png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","webp":"image/webp","gif":"image/gif","avif":"image/avif"})[key.split(".").pop().toLowerCase()];
+      if(!mime)return res.status(404).end();
+      res.setHeader("Content-Type",mime);
       res.setHeader("Cache-Control","private, no-store");
       return result.Body.pipe(res);
     }catch{return res.status(404).end();}
