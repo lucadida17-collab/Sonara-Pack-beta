@@ -37,3 +37,15 @@ test('catalogue public expose des intentions de recherche visibles', () => {
   assert.match(visibility, /Musique pour vidéos, créateurs, films et jeux/);
   assert.match(visibility, /licensed music for videos, films, games and content creation/);
 });
+
+test('accueil de compte exclu de Google sans bloquer les pages publiques', () => {
+  const html = read('home.html');
+  assert.match(html, /<meta name="robots" content="noindex, nofollow"/i);
+  assert.doesNotMatch(html, /seo-environment\.js/);
+  assert.match(html, /data-sonara-auth="required"/);
+  assert.match(read('_headers'), /^\/home\.html\s*\r?\n  X-Robots-Tag: noindex, nofollow/m);
+  assert.doesNotMatch(read('sitemap-static.xml'), /<loc>[^<]*\/home\.html/);
+  assert.match(read('index.html'), /<meta name="robots" content="index, follow/);
+  const robots = read('netlify/functions/seo-robots.js');
+  assert.doesNotMatch(robots, /"\/home\.html"/);
+});
