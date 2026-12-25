@@ -378,3 +378,11 @@ body.pre-v1-notice-open {
 .sonara-v1-launch-closing { color: #a4ebff; }
 .sonara-v1-launch-foot { border-top: 1px solid rgba(122, 214, 255, .14); }
 .sonara-v1-launch-foot .pre-v1-commercial-notice-action { min-height: 44px; margin: 0; padding-block: 9px; }
+
+/* Règles intégrées à la notice Pré-V1, sans seconde fenêtre. */
+.pre-v1-platform-rules { margin:14px 0; padding:14px 15px; border:1px solid rgba(123,213,255,.24); border-radius:17px; background:rgba(255,255,255,.035); }
+.pre-v1-platform-rules h3 { margin:0 0 7px; color:#f0f7ff; font-size:15px; font-weight:700; line-height:1.35; }
+.pre-v1-platform-rules ul { margin:8px 0 10px; padding-left:19px; display:grid; gap:5px; }
+.pre-v1-platform-rules li { overflow-wrap:anywhere; }
+.pre-v1-platform-rules .pre-v1-rules-closing { border-top:1px solid rgba(255,255,255,.12); padding-top:9px; color:rgba(255,255,255,.89); }
+@media(max-width:620px){.pre-v1-platform-rules{padding:11px 12px}.pre-v1-platform-rules h3{font-size:14px}}

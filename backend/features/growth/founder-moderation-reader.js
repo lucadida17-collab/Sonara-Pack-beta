@@ -9,7 +9,7 @@ const COOKIE = "__Secure-sonara-moderation-reader";
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const KEY = /^[a-f0-9]{64}$/i;
 const LIMIT = 100;
-const incidentTypes = ["UNAUTHORIZED_MUSIC_REPUBLICATION", "UNAUTHORIZED_REDISTRIBUTION", "FALSE_OWNERSHIP_CLAIM", "OTHER_RIGHTS_VIOLATION"];
+const incidentTypes = ["UNAUTHORIZED_MUSIC_REPUBLICATION", "UNAUTHORIZED_REDISTRIBUTION", "FALSE_OWNERSHIP_CLAIM", "CONTENT_ID_CLAIM", "CREATOR_PACK_POLICY_VIOLATION", "OTHER_RIGHTS_VIOLATION"];
 const decisionTypes = ["artist_rejection", "pack_rejection", "suspension", "ban", "creator_access_removed", "other"];
 const isoDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) &&
   Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : null;

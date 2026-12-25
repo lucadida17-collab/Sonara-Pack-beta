@@ -40,6 +40,7 @@ const SonaraModeration = (() => {
     suspension: "Compte suspendu",
     ban: "Compte banni",
     creator_access_removed: "Accès Creator retiré",
+    report_outcome: "Compte rendu du signalement",
     other: "Décision administrative"
   };
 
@@ -112,6 +113,7 @@ const SonaraModeration = (() => {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ accountId, stage }),
+        ...(window.SonaraSession?.getToken?.()?{headers:{"Content-Type":"application/json",Authorization:"Bearer "+window.SonaraSession.getToken()}}:{}),
         keepalive: true
       });
     } catch (error) {
@@ -173,11 +175,11 @@ const SonaraModeration = (() => {
       const title = document.createElement("h2");
       title.textContent = isFinal
         ? (item.finalDecision === "accepted" ? "Contestation acceptée" : "Contestation refusée")
-        : (decisionLabels[item.decisionType] || decisionLabels.other);
+        : (item.reportAction==="ban"&&item.reportAudience==="artist"?"Pack interdit définitivement":item.reportAction==="suspend"&&item.reportAudience==="artist"?"Pack suspendu":decisionLabels[item.decisionType] || decisionLabels.other);
 
       const explanation = document.createElement("p");
       explanation.className = "sonara-decision-explanation";
-      explanation.textContent = isFinal
+      explanation.textContent = item.informational===true ? "La modération Sonara vous communique le résultat de son examen." : isFinal
         ? "Le staff Sonara a terminé l’étude de votre contestation."
         : "Cette décision concerne votre demande ou votre accès Sonara. Un refus de demande artiste ou de pack n’est pas forcément un bannissement.";
 
@@ -261,7 +263,8 @@ const SonaraModeration = (() => {
 
       card.append(close, kicker, title, explanation, grid, reason);
 
-      if (!isFinal && item.appealSubmitted !== true) {
+      if(item.informational===true){const done=document.createElement("button");done.className="sonara-decision-primary";done.type="button";done.textContent="Compris";done.addEventListener("click",closePopup);card.appendChild(done);}
+      if (!isFinal && item.appealSubmitted !== true && item.informational!==true) {
         const note = document.createElement("p");
         note.className = "sonara-decision-note";
         note.textContent = isForfeitableBan
@@ -385,7 +388,8 @@ const SonaraModeration = (() => {
     if (!accountId || typeof API_URL === "undefined") return null;
 
     try {
-      const response = await fetch(`${API_URL}/api/appeals/decisions/${encodeURIComponent(accountId)}`);
+      const token=window.SonaraSession?.getToken?.();
+      const response = await fetch(`${API_URL}/api/appeals/decisions/${encodeURIComponent(accountId)}`,{headers:token?{Authorization:"Bearer "+token}:{},cache:"no-store"});
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Impossible de récupérer les décisions.");
       const items = Array.isArray(data.items) ? data.items : Array.isArray(data.decisions) ? data.decisions : [];

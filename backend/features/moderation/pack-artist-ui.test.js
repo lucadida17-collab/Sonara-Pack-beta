@@ -59,8 +59,8 @@ test("les étapes futures sont masquées jusqu'au remplissage de la précédente
  const segment=js.slice(js.indexOf("function currentStepReadyForNext()"),js.indexOf("missionCard.addEventListener",js.indexOf("function currentStepReadyForNext()")));
  const identity={title:"",categorie:"",creatorUsage:"",coverFile:null};
  const packData={identity,tracks:[],globalPrice:"",globalIsFree:false};
- const steps=Array.from({length:5},()=>({hidden:false,classList:{toggle(){}},setAttribute(){},removeAttribute(){}}));
- const ctx=vm.createContext({currentStep:0,globalPricePending:false,packData,steps,creatorPackUsages:{cinema:"Cinématique"},isAudioContent:()=>true,createPackV2StoreEnabled:false,
+ const steps=Array.from({length:6},()=>({hidden:false,classList:{toggle(){}},setAttribute(){},removeAttribute(){}}));
+ const ctx=vm.createContext({currentStep:0,globalPricePending:false,createPackTestNavigation:false,packData,steps,creatorPackUsages:{cinema:"Cinématique"},isAudioContent:()=>true,createPackV2StoreEnabled:false,
   isPaidPrice:p=>Number(p)>=1&&Number(p)<=100,getEffectiveTrackCover:t=>t.cover||identity.coverFile,validateAudioFile:f=>f.valid?null:"invalid",isValidGlobalPrice:p=>Number(p)>0});
  vm.runInContext(segment,ctx);
  const visible=()=>{vm.runInContext("updateSteps()",ctx);return steps.map((step,i)=>step.hidden?null:i).filter(i=>i!==null)};
@@ -81,6 +81,8 @@ test("les étapes futures sont masquées jusqu'au remplissage de la précédente
  assert.deepEqual(visible(),[0,1,2,3]);
  ctx.currentStep=4;
  assert.deepEqual(visible(),[0,1,2,3,4]);
+ packData.license={name:"Licence"};
+ assert.deepEqual(visible(),[0,1,2,3,4,5]);
 });
 
 test("import groupé atomique : quantité, tarif et titres automatiques",async()=>{
@@ -258,4 +260,37 @@ test("licence : Entrée coche et conserve le repère bleu pour la flèche suivan
    key("ArrowRight","ArrowRight");assert.ok(b.classes.has("sonara-key-selected"));assert.ok(!a.classes.has("sonara-key-selected"));
    key("Enter","Enter");assert.equal(b.checked,true);assert.ok(b.classes.has("sonara-key-selected"));
  }finally{for(const [key,value] of Object.entries(originals)){if(value===undefined)delete global[key];else global[key]=value;}}
+});
+
+
+test("les étapes Create Pack restent séquentielles, sans accès temporaire",async()=>{
+ const vm=require("node:vm");
+ const src=fs.readFileSync("app/js/creator/packs/create-pack.js","utf8");
+ const listener=src.slice(src.indexOf("steps.forEach((step) => {"),src.indexOf('window.addEventListener("beforeunload"'));
+ const update=src.slice(src.indexOf("function updateSteps()"),src.indexOf('missionCard.addEventListener("input", updateSteps)'));
+ const steps=Array.from({length:6},(_,i)=>({dataset:{step:String(i)},hidden:false,events:{},classList:{toggle(){}},addEventListener(e,fn){this.events[e]=fn},setAttribute(){},removeAttribute(){}}));
+ let rendered=0,saved=0,next=0;
+ const ctx=vm.createContext({steps,currentStep:0,isSubmitting:false,currentStepReadyForNext:()=>false,persistCurrentScreen:async()=>saved++,render:()=>rendered++,missionCard:{querySelector:()=>({click(){next++}})}});
+ vm.runInContext(listener+update+";updateSteps()",ctx);
+ assert.equal(steps[5].hidden,true);
+ await steps[5].events.click();
+ assert.equal(ctx.currentStep,0); assert.equal(rendered,0); assert.equal(saved,0); assert.equal(next,0);
+ assert.doesNotMatch(src,/createPackTestNavigation|data-create-pack-test-navigation/);
+ const notice=fs.readFileSync("app/js/home/pre-v1-notice.js","utf8");
+ assert.doesNotMatch(notice,/installLocalNoticePreview|data-pre-v1-preview-button/);
+ assert.match(notice,/hasSeenAnnouncement\(storageKey, announcement\)/);
+});
+
+test("sixième étape séparée : licence seule puis dossier des droits avant publication",()=>{
+ const js=fs.readFileSync("app/js/creator/packs/create-pack.js","utf8");
+ const licence=js.slice(js.indexOf("function renderLicense()"),js.indexOf("function rightsDocumentInput"));
+ const rights=js.slice(js.indexOf("function renderRights()"),js.indexOf("function primaryAudienceLabel"));
+ assert.match(licence,/ÉTAPE 5 SUR 6/);
+ assert.match(licence,/Continuer vers les droits/);
+ assert.doesNotMatch(licence,/creator-content-id-attestation|rightsDeclarationAccepted|submitPack\(/);
+ assert.match(rights,/ÉTAPE 6 SUR 6/);
+ assert.match(rights,/Justificatif Content ID obligatoire/);
+ assert.match(rights,/Justificatif de droits tiers obligatoire/);
+ assert.match(rights,/Justificatif privé de création \(facultatif\)/);
+ assert.match(rights,/Envoyer à la modération/);
 });

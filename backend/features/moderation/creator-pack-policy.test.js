@@ -217,3 +217,44 @@ test("Content ID: confirmation stricte et preuve datee par le serveur", () => {
   assert.equal(recordContentIdAttestation({...candidate,tracks:[{rightsInfo:{management:"content_id"}}]}).code,"PACK_CONTENT_ID_CONFLICT");
   assert.equal(isCreatorCataloguePack(pack), true);
 });
+
+
+test("signalement créateur Content ID : ticket et incident Founder sans sanction automatique",async()=>{
+  const {prepareCreatorPackReport}=require("./creator-pack-report");
+  let saved=null, notification=null, incidentInput=null;
+  const published={...pack,id:"p1",artistId:"artist1",tracks:[{id:"track1"}]};
+  const route=localRoute('app.post("/api/support/tickets",','app.get("/api/support/tickets/:accountId",',{
+    supportTicketsPath:"tickets",packsPath:"packs",crypto,prepareCreatorPackReport,parseReportProof:require("./report-private-proof").parseReportProof,
+    readJsonArray:p=>p==="packs"?[published]:[],writeJsonArray:(_p,v)=>saved=v,
+    licenseProtection:{createIncident:async input=>{incidentInput=input;return {...input,incidentId:"test-incident",status:"PENDING"};}},
+    createLocalFounderNotification:event=>notification=event
+  });
+  const identity={accountId:"buyer",rootId:"root-buyer",account:{pseudo:"Créateur",role:"user"}};
+  const body={accountId:"buyer",category:"creator_pack_report",subject:"Signalement créateur",packId:"p1",trackId:"track1",reportReason:"content_id",externalPlatform:"YouTube",message:"Une revendication automatique est apparue."};
+  assert.equal((await route({body})).code,403);
+  assert.equal((await route({body:{...body,accountId:"other"},sonaraIdentity:identity})).code,403);
+  assert.equal((await route({body:{...body,trackId:"another"},sonaraIdentity:identity})).code,400);
+  assert.equal(saved,null);
+  assert.equal((await route({body,sonaraIdentity:identity})).code,400);
+  assert.equal((await route({body:{...body,evidence:"TEST FICTIF – référence 123"},sonaraIdentity:identity})).code,201);
+  assert.equal(incidentInput.incidentType,"CONTENT_ID_CLAIM");
+  assert.equal(incidentInput.reporterAccountId,"buyer");
+  assert.equal(incidentInput.reportedAccountId,"artist1");
+  assert.equal(saved[0].incidentId,"test-incident");
+  assert.equal(saved[0].rightsIncident.status,"PENDING");
+  assert.equal(saved[0].rootUserId,"root-buyer");
+  assert.equal(notification.type,"license_incident");
+  assert.equal(published.status,"approved");
+});
+
+test("dossier créateur : motifs contrôlés, refus du pack invisible et lien dangereux",()=>{
+ const {prepareCreatorPackReport}=require("./creator-pack-report");
+ const identity={accountId:"u"};
+ const body={accountId:"u",packId:"p",message:"Signalement à vérifier",reportReason:"format"};
+ const pack={id:"p",status:"approved",artistId:"a"};
+ assert.equal(prepareCreatorPackReport({identity,pack,body}).incident.incidentType,"CREATOR_PACK_POLICY_VIOLATION");
+ assert.equal(prepareCreatorPackReport({identity,pack,body:{...body,reportReason:"rights_ai"}}).incident.incidentType,"OTHER_RIGHTS_VIOLATION");
+ assert.equal(prepareCreatorPackReport({identity,pack:{...pack,moderationHidden:true},body}).status,404);
+ assert.equal(prepareCreatorPackReport({identity,pack,body:{...body,externalUrl:"javascript:alert(1)"}}).status,400);
+ assert.equal(prepareCreatorPackReport({identity,pack,body:{...body,reportReason:"content_id"}}).status,400);
+});

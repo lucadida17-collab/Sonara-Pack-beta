@@ -57,6 +57,9 @@ const {
   FINGERPRINT_STATUS,
 } = require("./backend/features/licenses/license-protection");
 const humanCreationModeration = require("./backend/features/moderation/human-creation");
+const {prepareCreatorPackReport} = require("./backend/features/moderation/creator-pack-report");
+const {parseReportProof,saveReportProof,readReportProof,proofPath}=require("./backend/features/moderation/report-private-proof");
+const reportProofDir=path.join(__dirname,"data","report-private-proof");
 const localLicenseReview = require("./backend/features/licenses/local-v1-license-review");
 const licenseTerms = require("./backend/features/licenses/local-v1-license-terms");
 const licenseScope = require('./backend/features/licenses/local-v1-license-scope');
@@ -957,6 +960,7 @@ function normalizeListeningBounds(track, duration) {
 }
 
 const creatorPackPolicy = require("./backend/features/moderation/creator-pack-policy");
+const packReportDecision = require("./backend/features/moderation/pack-report-decision");
 const creatorCatalogueFilter = () => String(process.env.SONARA_CREATOR_CATALOGUE || "").trim().toLowerCase() === "true";
 const isAudioCreatorCandidate = pack => String(pack?.contentType || "audio").toLowerCase() === "audio";
 
@@ -1415,6 +1419,8 @@ async function validatePendingPackRequest(req) {
     }
     expectedFields.add(evidenceFile.fieldname);
   }
+  const rightsEvidenceValidation = humanCreationModeration.validateRightsEvidence(pack, evidenceFiles);
+  if (!rightsEvidenceValidation.valid) return rightsEvidenceValidation;
   const unexpectedFile = files.find(
     (file) => !expectedFields.has(file.fieldname),
   );
@@ -3970,7 +3976,7 @@ function creatorPackBelongsTo(pack, accountId) {
 
 function isPackHiddenByModeration(pack) {
   return Boolean(
-    pack?.moderationHidden === true ||
+    packReportDecision.locked(pack) || pack?.moderationHidden === true ||
     String(pack?.status || "").toLowerCase() === "moderation_hidden",
   );
 }
@@ -7058,6 +7064,7 @@ app.patch("/api/packs/:id/status", requireFounderKey, async (req, res) => {
       });
     }
 
+    if(packReportDecision.locked(pack)) return res.status(409).json({success:false,message:"Ce pack est bloqué par une décision de signalement."});
     const licenseDecision = prepareLocalPublicationLicenseDecision(req, res, pack, status);
     if (!licenseDecision.ok) return;
     if (licenseDecision.review?.scope === "update") return await applyLocalLicenseProposalDecision(req, res, pack, status, licenseDecision.review);
@@ -7492,7 +7499,21 @@ app.post("/api/support/tickets", async (req, res) => {
     }
     const tickets = readJsonArray(supportTicketsPath);
     let rightsIncident = null;
-    if (String(category) === "rights_incident") {
+    let creatorReport = null;
+    if (String(category) === "creator_pack_report") {
+      if(!req.sonaraIdentity || String(accountId)!==String(req.sonaraIdentity.accountId))
+        return res.status(403).json({success:false,message:"Compte déclarant invalide."});
+      const reportPack = readJsonArray(packsPath).find(pack=>String(pack.id)===String(packId).trim());
+      creatorReport = prepareCreatorPackReport({identity:req.sonaraIdentity,pack:reportPack,body:req.body});
+      if(!creatorReport.ok) return res.status(creatorReport.status).json({success:false,message:creatorReport.message});
+      let proof=null;
+      try { proof=parseReportProof(req.body.reportProof); } catch(error) { return res.status(400).json({success:false,message:error.message}); }
+      if(req.body.reportReason==="content_id" && !creatorReport.incident.externalUrl && !creatorReport.incident.evidence && !proof)
+        return res.status(400).json({success:false,message:"Ajoute le lien du contenu, une référence de revendication ou un justificatif."});
+      if(proof) creatorReport.incident.reportProof=saveReportProof(reportProofDir,proof);
+      try { rightsIncident=await licenseProtection.createIncident(creatorReport.incident); }
+      catch(error){if(proof)fs.unlinkSync(proofPath(reportProofDir,proof.meta.id));throw error;}
+    } else if (String(category) === "rights_incident") {
       if (
         !String(packId).trim() ||
         !String(externalPlatform).trim() ||
@@ -7564,12 +7585,13 @@ app.post("/api/support/tickets", async (req, res) => {
     const ticket = {
       id: `ticket_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
       ticketId: `SP-${Date.now().toString().slice(-8)}`,
-      rootUserId: String(rootUserId),
+      rootUserId: String(creatorReport ? (req.sonaraIdentity.rootId) : rootUserId),
       accountId: String(accountId),
-      pseudo: String(pseudo).trim(),
-      email: String(email).trim().toLowerCase(),
-      role: String(role),
+      pseudo: String(creatorReport ? (req.sonaraIdentity.account?.pseudo || req.sonaraIdentity.account?.artistname || '') : pseudo).trim(),
+      email: String(creatorReport ? (req.sonaraIdentity.account?.mail || req.sonaraIdentity.account?.email || '') : email).trim().toLowerCase(),
+      role: String(creatorReport ? (req.sonaraIdentity.account?.role || 'user') : role),
       category: String(category),
+      ...(creatorReport ? {packId:creatorReport.incident.packId, reportReason:creatorReport.label} : {}),
       ...(String(category) === "creator_pack_format" ? { packId: String(packId).trim(), reportReason: creatorPackPolicy.REPORT_LABEL } : {}),
       subject: String(subject).trim(),
       message: String(message).trim(),
@@ -7586,7 +7608,7 @@ app.post("/api/support/tickets", async (req, res) => {
         : null,
       status: "open",
       replies: [],
-      priority: ["security", "rights_incident"].includes(String(category))
+      priority: ["security", "rights_incident", "creator_pack_report"].includes(String(category))
         ? "urgent"
         : "normal",
       createdAt,
@@ -8000,6 +8022,7 @@ function normalizeDecisionType(value) {
     "suspension",
     "ban",
     "creator_access_removed",
+    "report_outcome",
     "other",
   ]);
   return allowed.has(type) ? type : "other";
@@ -8012,6 +8035,7 @@ function createModerationDecisionNotice({
   reason,
   initialDecision = "rejected",
   environment = "local",
+  informational = false, reportIncidentId = null, reportAudience = null, reportAction = null,
 }) {
   const target = findLocalAppealAccount(accountId);
   if (!target.account) return null;
@@ -8040,6 +8064,7 @@ function createModerationDecisionNotice({
     ).trim(),
     role: String(target.account.originalRole || target.account.role || "user"),
     decisionType: normalizeDecisionType(decisionType),
+    ...(reportIncidentId ? {informational:Boolean(informational), reportIncidentId, reportAudience, reportAction} : {}),
     ...(decisionType === "ban" ? { banAppealUntil: target.account.banAppealUntil || null } : {}),
     resourceId: resourceId ? String(resourceId) : null,
     initialDecision: String(initialDecision || "rejected"),
@@ -8133,6 +8158,7 @@ app.get("/api/appeals/decisions/:accountId", (req, res) => {
 
   const items = readJsonArray(moderationAppealsPath)
     .filter((item) => String(item.accountId || "") === accountId)
+    .filter(item=>!item.reportIncidentId || String(req.sonaraIdentity?.accountId||"")===accountId)
     .filter(
       (item) =>
         (item.appealSubmitted !== true && item.initialNoticeRead !== true) ||
@@ -8228,6 +8254,7 @@ function submitLocalModerationAppeal(body, res, verifiedBan = false) {
     });
   }
 
+  if(appeal.informational===true)return res.status(409).json({success:false,message:"Ce compte rendu est informatif et ne nécessite pas de contestation."});
   if (appeal.decisionType === "ban" && !verifiedBan) {
     return res.status(403).json({ success: false, message: "Utilisez la contestation depuis l’écran de connexion." });
   }
@@ -8596,6 +8623,10 @@ app.patch(
             if (currentOnly.localV1LicenseReview?.scope === "update") delete currentOnly.localV1LicenseReview;
             const gate = localLicenseReview.decisionCheck(currentOnly, {}, "approved");
             if (!gate.ok) return res.status(409).json({success:false,code:gate.code,message:gate.message});
+          }
+          if(packReportDecision.locked(pack)){
+            if(String(pack.packRightsModeration.noticeId||"")!==String(appeal.id||""))return res.status(409).json({success:false,message:"Cette contestation ne correspond pas à la sanction actuelle du pack."});
+            pack.packRightsModeration={...pack.packRightsModeration,state:"restored",restoredAt:now,restoreReason:finalResponse};
           }
           pack.status = "approved";
           pack.wasPublished = true;
@@ -9826,10 +9857,13 @@ app.get(
   "/api/founder/license-incidents",
   requireFounderKey,
   async (_req, res) => {
-    const incidents = await licenseProtection.recordsByType(
-      "RIGHTS_INCIDENT",
-      300,
-    );
+    // Séparer les files avant la limite : les archives ne masquent jamais les nouveaux dossiers.
+    const queues = await Promise.all([
+      licenseProtection.recordsByType("RIGHTS_INCIDENT", 1000, ["PENDING", "UNDER_REVIEW"]),
+      licenseProtection.recordsByType("RIGHTS_INCIDENT", 1000, ["CONFIRMED"]),
+      licenseProtection.recordsByType("RIGHTS_INCIDENT", 300, ["REJECTED", "RESOLVED"]),
+    ]);
+    const incidents = queues.flat();
     const packs = readJsonArray(packsPath);
     const enriched = await Promise.all(
       incidents.map(async (incident) => {
@@ -9844,6 +9878,13 @@ app.get(
           : null;
         return {
           ...incident,
+          reviewProtocol: 1,
+          creatorPackReport: readJsonArray(supportTicketsPath).some(t=>t.incidentId===incident.incidentId&&t.category==="creator_pack_report"),
+          packDecision: pack?.packRightsModeration || null,
+          reportOutcomes: readJsonArray(moderationAppealsPath).filter(n=>n.reportIncidentId===incident.incidentId).map(n=>({audience:n.reportAudience,action:n.reportAction,message:n.initialReason,createdAt:n.createdAt})),
+          supportTicketId: readJsonArray(supportTicketsPath).find(ticket=>ticket.incidentId===incident.incidentId)?.id || null,
+          artistProofs: (Array.isArray(pack?.creationEvidence)?pack.creationEvidence:[]).map(({id,kind,originalName,size})=>({id,kind,originalName,size})),
+          rightsDeclarationAccepted: pack?.rightsDeclarationAccepted === true,
           packTitle:
             pack?.title || pack?.name || receipt?.packTitleSnapshot || null,
           trackTitle:
@@ -9928,11 +9969,45 @@ app.post(
   },
 );
 
+app.get("/api/founder/license-incidents/:id/proof",requireFounderKey,async(req,res)=>{
+  try{
+    const incident=await licenseProtection.getIncident(req.params.id);
+    if(!incident?.reportProof) return res.status(404).json({success:false,message:"Justificatif absent."});
+    const bytes=readReportProof(reportProofDir,incident.reportProof);
+    res.set("Cache-Control","private, no-store").set("X-Content-Type-Options","nosniff");
+    res.attachment(incident.reportProof.name).type("application/octet-stream").send(bytes);
+  }catch(error){res.status(404).json({success:false,message:"Justificatif privé indisponible."});}
+});
+app.post("/api/founder/license-incidents/:id/request-proof",requireFounderKey,async(req,res)=>{
+  const incident=await licenseProtection.getIncident(req.params.id);
+  if(!incident || !["PENDING","UNDER_REVIEW"].includes(incident.status)) return res.status(409).json({success:false,message:"Dossier non ouvert."});
+  const message=String(req.body?.message||"").trim();
+  if(message.length<10||message.length>1000)return res.status(400).json({success:false,message:"Précise les justificatifs attendus (10 à 1000 caractères)."});
+  const tickets=readJsonArray(supportTicketsPath);
+  const ticket=tickets.find(t=>t.incidentId===incident.incidentId&&t.category==="creator_pack_report");
+  if(!ticket||["closed","resolved"].includes(ticket.status))return res.status(409).json({success:false,message:"Ticket créateur actif introuvable."});
+  const updated=await licenseProtection.reviewIncident(incident.incidentId,{status:"UNDER_REVIEW",reviewedBy:"founder",reviewNotes:"Justificatifs complémentaires demandés via le support."});
+  if(!Array.isArray(ticket.replies))ticket.replies=[];
+  ticket.replies.push({id:"reply_"+crypto.randomBytes(12).toString("hex"),sender:"founder",message,createdAt:new Date().toISOString()});
+  ticket.status="in_progress";ticket.updatedAt=new Date().toISOString();writeJsonArray(supportTicketsPath,tickets);
+  return res.json({success:true,incident:updated});
+});
+
 app.patch(
   "/api/founder/license-incidents/:id",
   requireFounderKey,
   async (req, res) => {
     try {
+      const currentIncident=await licenseProtection.getIncident(req.params.id);
+      const isCreatorReport=readJsonArray(supportTicketsPath).some(t=>t.incidentId===req.params.id&&t.category==="creator_pack_report");
+      if(isCreatorReport && String(req.body?.status||"").toUpperCase()==="RESOLVED"){
+        const moderatedPack=readJsonArray(packsPath).find(p=>String(p.id)===String(currentIncident?.packId));
+        if(moderatedPack?.packRightsModeration?.incidentId!==currentIncident?.incidentId || !["banned","restored","kept"].includes(moderatedPack?.packRightsModeration?.state))return res.status(409).json({success:false,message:"Choisis d’abord une décision explicite sur ce pack."});
+      }
+      if(isCreatorReport && ["CONFIRMED","REJECTED"].includes(String(req.body?.status||"").toUpperCase())){
+        if(!currentIncident || !["PENDING","UNDER_REVIEW"].includes(currentIncident.status)) return res.status(409).json({success:false,message:"Le dossier a déjà été décidé."});
+        if(String(req.body?.reviewNotes||"").trim().length<10)return res.status(400).json({success:false,message:"Une décision motivée est obligatoire (10 caractères minimum)."});
+      }
       const incident = await licenseProtection.reviewIncident(req.params.id, {
         status: req.body?.status,
         reviewedBy: req.body?.staffId || req.body?.reviewedBy || "founder",
@@ -9944,6 +10019,72 @@ app.patch(
     }
   },
 );
+
+function notifyPackReportOutcome(incident,pack,action,artistMessage,reporterMessage){
+  const tickets=readJsonArray(supportTicketsPath);
+  const ticket=tickets.find(t=>t.incidentId===incident.incidentId&&t.category==="creator_pack_report");
+  if(!ticket)throw Error("Ticket déclarant introuvable.");
+  const artistId=String(pack.accountId||pack.artistAccountId||pack.artistId||"");
+  const reporterId=String(ticket.accountId||"");
+  const sanction=["suspend","ban"].includes(action);
+  const artistNotice=createModerationDecisionNotice({accountId:artistId,decisionType:sanction?"pack_rejection":"report_outcome",resourceId:pack.id,reason:artistMessage,initialDecision:sanction?"rejected":action,environment:"local",informational:!sanction,reportIncidentId:incident.incidentId,reportAudience:"artist",reportAction:action});
+  const reporterNotice=createModerationDecisionNotice({accountId:reporterId,decisionType:"report_outcome",resourceId:pack.id,reason:reporterMessage,initialDecision:action,environment:"local",informational:true,reportIncidentId:incident.incidentId,reportAudience:"reporter",reportAction:action});
+  if(!artistNotice||!reporterNotice)throw Error("Un destinataire de la décision est introuvable.");
+  // Le ticket utilisateur contient uniquement son propre compte rendu.
+  const now=new Date().toISOString();
+  if(!Array.isArray(ticket.replies))ticket.replies=[];
+  ticket.replies.push({id:"reply_"+crypto.randomBytes(12).toString("hex"),sender:"founder",message:reporterMessage,createdAt:now});
+  ticket.status=["proof","suspend"].includes(action)?"in_progress":"resolved";ticket.updatedAt=now;
+  writeJsonArray(supportTicketsPath,tickets);
+  return artistNotice;
+}
+
+app.post("/api/founder/license-incidents/:id/pack-decision", requireFounderKey, async(req,res)=>{
+  try{
+    const incident=await licenseProtection.getIncident(req.params.id);
+    if(!incident || !readJsonArray(supportTicketsPath).some(t=>t.incidentId===req.params.id&&t.category==="creator_pack_report"))return res.status(404).json({success:false,message:"Signalement créateur introuvable."});
+    const packs=readJsonArray(packsPath),index=packs.findIndex(p=>String(p.id)===String(incident.packId));
+    if(index<0)return res.status(404).json({success:false,message:"Pack introuvable."});
+    const action=String(req.body?.action||"");
+    const reason=String(req.body?.artistMessage||"").trim(),reporterMessage=String(req.body?.reporterMessage||"").trim();
+    if(reason.length<10||reason.length>1000||reporterMessage.length<10||reporterMessage.length>1000)return res.status(400).json({success:false,message:"Les deux comptes rendus sont obligatoires (10 à 1000 caractères chacun)."});
+    const ticket=readJsonArray(supportTicketsPath).find(t=>t.incidentId===incident.incidentId&&t.category==="creator_pack_report");
+    const artistId=packs[index].accountId||packs[index].artistAccountId||packs[index].artistId;
+    if(!findLocalAppealAccount(artistId).account||!findLocalAppealAccount(ticket.accountId).account)return res.status(409).json({success:false,message:"Impossible de retrouver les deux destinataires."});
+    const undecided=["PENDING","UNDER_REVIEW"].includes(incident.status);
+    const old=packs[index].packRightsModeration;
+    if(action==="proof"){
+      if(!undecided)return res.status(409).json({success:false,message:"Ce dossier n’est plus en attente."});
+      await licenseProtection.reviewIncident(incident.incidentId,{status:"UNDER_REVIEW",reviewedBy:"founder",reviewNotes:reason});
+      notifyPackReportOutcome(incident,packs[index],action,reason,reporterMessage);
+      return res.json({success:true,status:"UNDER_REVIEW"});
+    }
+    if(action==="reject"){
+      if(!(undecided||incident.status==="CONFIRMED"&&!old))return res.status(409).json({success:false,message:"Ce dossier a déjà reçu une décision sur le pack."});
+      await licenseProtection.reviewIncident(incident.incidentId,{status:"REJECTED",reviewedBy:"founder",reviewNotes:reason});
+      notifyPackReportOutcome(incident,packs[index],action,reason,reporterMessage);
+      return res.json({success:true,status:"REJECTED"});
+    }
+    if(action==="reopen"){
+      if(incident.status!=="RESOLVED"||old?.incidentId===incident.incidentId)return res.status(409).json({success:false,message:"Ce dossier ne peut pas être repris ici."});
+      await licenseProtection.reviewIncident(incident.incidentId,{status:"UNDER_REVIEW",reviewedBy:"founder",reviewNotes:reason});
+      notifyPackReportOutcome(incident,packs[index],action,reason,reporterMessage);
+      return res.json({success:true,status:"UNDER_REVIEW"});
+    }
+    // Une décision motivée explicite confirme le signalement ; aucun retrait automatique.
+    const updated=packReportDecision.decide(packs[index],undecided?{...incident,status:"CONFIRMED"}:incident,action,reason);
+    if(undecided)await licenseProtection.reviewIncident(incident.incidentId,{status:"CONFIRMED",reviewedBy:"founder",reviewNotes:reason});
+    const notice=notifyPackReportOutcome(incident,updated,action,reason,reporterMessage);
+    if(["suspend","ban"].includes(action)){
+      updated.packRightsModeration.noticeId=notice.id;
+      deleteLocalPackNotifications(updated.id);
+    }
+    packs[index]=updated;writeJsonArray(packsPath,packs);
+    await licenseProtection.audit("CREATOR_PACK_REPORT_DECISION",{incidentId:incident.incidentId,packId:updated.id,action,reason:updated.packRightsModeration.reason,reviewedBy:"founder"});
+    if(["keep","ban","restore"].includes(action))await licenseProtection.reviewIncident(incident.incidentId,{status:"RESOLVED",reviewedBy:"founder",reviewNotes:reason});
+    return res.json({success:true,packDecision:updated.packRightsModeration});
+  }catch(error){return res.status(409).json({success:false,message:error.message});}
+});
 
 app.post(
   "/api/founder/license-incidents/:id/sanctions",

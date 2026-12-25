@@ -49,6 +49,36 @@ function validateCreationProcess(input = {}) {
   return { valid: true, value };
 }
 
+// Le type de preuve est déclaratif. La présence du fichier réel est vérifiée
+// ici avant stockage ; le contenu et l'authenticité restent à la modération.
+function validateRightsEvidence(pack = {}, files = []) {
+  const kinds = Array.isArray(pack.creationEvidenceKinds) ? pack.creationEvidenceKinds : [];
+  const fail = (code,message) => ({ valid:false,status:422,code,message });
+  if (kinds.length !== files.length || files.length > 8)
+    return fail("RIGHTS_EVIDENCE_INVALID","Les justificatifs déclarés ne correspondent pas aux fichiers reçus.");
+  const documentary = new Set(["rights_authorization","content_id_studio","content_id_distributor"]);
+  const creative = new Set(["midi","project","stems","capture","other"]);
+  const present = new Set();
+  for (const [i,file] of files.entries()) {
+    const kind = kinds[i];
+    const extension=String(file.originalname||"").toLowerCase().split(".").pop();
+    if(!["mid","midi","flp","als","rpp","cpr","ptx","song","logicx","wav","mp3","flac","aif","aiff","zip","pdf","png","jpg","jpeg","webp","txt"].includes(extension))
+      return fail("RIGHTS_EVIDENCE_FORMAT","Format de justificatif non autorisé.");
+    if (file.fieldname !== "creationEvidence_"+i || !file.size || file.size > 100*1024*1024 || (!documentary.has(kind) && !creative.has(kind)))
+      return fail("RIGHTS_EVIDENCE_INVALID","Un justificatif est manquant ou invalide.");
+    if(documentary.has(kind) && !/\.(pdf|png|jpe?g|webp)$/i.test(String(file.originalname||"")))
+      return fail("RIGHTS_EVIDENCE_FORMAT","Les preuves de droits et Content ID doivent être une image ou un PDF.");
+    present.add(kind);
+  }
+  const thirdPartyRights = Array.isArray(pack.tracks) && pack.tracks.some(track=>track?.rightsInfo?.status==="third_party");
+  if(thirdPartyRights && !present.has("rights_authorization")) return fail("RIGHTS_EVIDENCE_REQUIRED","Ajoute le justificatif des droits tiers.");
+  if(String(pack.contentType||"audio").toLowerCase()==="audio") {
+    const studio=present.has("content_id_studio"), distributor=present.has("content_id_distributor");
+    if(studio===distributor) return fail("CONTENT_ID_EVIDENCE_REQUIRED","Choisis une situation et ajoute le justificatif Content ID correspondant.");
+  }
+  return {valid:true};
+}
+
 function evidenceId() {
   return `evidence_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
 }
@@ -122,6 +152,7 @@ function appendModerationEvent(pack = {}, event = {}) {
 
 function publicPackWithoutPrivateEvidence(pack = {}) {
   const clone = { ...pack };
+  delete clone.content_id_attestation_record;
   delete clone.creationEvidence;
   delete clone.creationEvidenceKinds;
   delete clone.creationProcess;
@@ -140,6 +171,7 @@ module.exports = {
   MODERATION_STATES,
   normalizeCreationProcess,
   validateCreationProcess,
+  validateRightsEvidence,
   normalizeEvidenceMeta,
   buildTechnicalSignals,
   appendModerationEvent,

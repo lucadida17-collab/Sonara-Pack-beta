@@ -180,6 +180,11 @@ const packData = {
     aiAssistanceUsed: false, aiAssistanceType: "none", aiAssistanceDetails: "", processComment: ""
   },
   creationEvidenceFiles: [],
+  rightsEvidenceFiles: [],
+  contentIdEvidenceFiles: [],
+  contentIdProofMethod: "",
+  creatorAttestation: false,
+  contentIdAttestation: false,
   updatedAt: null
 };
 
@@ -204,6 +209,7 @@ CreatePack.innerHTML = `
     <button type="button" class="step" data-step="2">Prix global</button>
     <button type="button" class="step" data-step="3">Contrôle audio</button>
     <button type="button" class="step" data-step="4">Licence</button>
+    <button type="button" class="step" data-step="5">Droits d’utilisation</button>
   </section>
 
   <section class="draft-state" aria-live="polite">
@@ -226,7 +232,7 @@ steps.forEach((step) => {
   step.addEventListener("click", async () => {
     const requestedStep = Number(step.dataset.step);
 
-    if (step.hidden || requestedStep === currentStep) return;
+    if (isSubmitting || step.hidden || requestedStep === currentStep) return;
     if (requestedStep === currentStep + 1) {
       missionCard.querySelector(".next-btn")?.click();
       return;
@@ -520,6 +526,11 @@ function hydratePackData(saved) {
     processComment: String(saved.creationProcess?.processComment || "")
   };
   packData.creationEvidenceFiles = [];
+  packData.rightsEvidenceFiles = [];
+  packData.contentIdEvidenceFiles = [];
+  packData.contentIdProofMethod = "";
+  packData.creatorAttestation = false;
+  packData.contentIdAttestation = false;
   packData.updatedAt = saved.updatedAt || null;
 }
 
@@ -538,6 +549,7 @@ function currentStepReadyForNext() {
   if (currentStep === 2) {
     return !globalPricePending && (packData.globalIsFree || isValidGlobalPrice(packData.globalPrice));
   }
+  if (currentStep === 4) return Boolean(String(packData.license?.name || "").trim());
   return false;
 }
 function updateSteps() {
@@ -577,14 +589,15 @@ function render() {
   missionCard.querySelectorAll("audio").forEach(audio => audio.pause());
   releaseObjectUrls();
   updateSteps();
-  missionCard.classList.toggle("is-license-step", currentStep === 4);
+  missionCard.classList.toggle("is-license-step", currentStep === 4 || currentStep === 5);
 
   const screens = [
     renderIdentity,
     renderContent,
     renderPrice,
     renderPreviewSettings,
-    renderLicense
+    renderLicense,
+    renderRights
   ];
 
   screens[currentStep]();
@@ -717,7 +730,7 @@ function renderIdentity() {
   missionCard.innerHTML = `
     <section class="step-panel sonara-identity-flow">
       <header class="step-header">
-        <p class="step-number">ÉTAPE 1 SUR 5</p>
+        <p class="step-number">ÉTAPE 1 SUR 6</p>
         <h2>Paramètres du pack</h2><p class="identity-flow-intro">Donnez à votre pack son nom, son univers et sa pochette.</p>
       </header>
 
@@ -1031,7 +1044,7 @@ function renderResources() {
         <span>Pack</span>
       </button>
       <header class="step-header">
-        <p class="step-number">ÉTAPE 2 SUR 5</p>
+        <p class="step-number">ÉTAPE 2 SUR 6</p>
         <h2>${contentLabel}</h2>
         <p>${isMidiContent()
           ? "Ajoute les fichiers MIDI que l’acheteur recevra dans leur format d’origine."
@@ -1289,7 +1302,7 @@ function renderTracks() {
         <span>Retour au pack</span>
       </button>
       <header class="step-header">
-        <p class="step-number">ÉTAPE 2 SUR 5</p>
+        <p class="step-number">ÉTAPE 2 SUR 6</p>
         <h2>Tracks du pack</h2><p class="content-flow-intro">Prépare chaque track et son prix. La pochette du pack est reprise automatiquement.</p>
       </header>
 
@@ -2011,7 +2024,7 @@ function renderAudioPrice() {
   missionCard.innerHTML = `
     <section class="step-panel sonara-global-price-flow">
       <header class="step-header">
-        <p class="step-number">ÉTAPE 3 SUR 5</p>
+        <p class="step-number">ÉTAPE 3 SUR 6</p>
         <h2>Prix du pack</h2>
       </header>
 
@@ -2097,7 +2110,7 @@ function renderResourcePrice() {
   missionCard.innerHTML = `
     <section class="step-panel sonara-global-price-flow">
       <header class="step-header">
-        <p class="step-number">ÉTAPE 3 SUR 5</p>
+        <p class="step-number">ÉTAPE 3 SUR 6</p>
         <h2>Prix du pack</h2>
       </header>
 
@@ -2177,7 +2190,7 @@ function renderPreviewSettings() {
   missionCard.innerHTML = `
     <section class="step-panel create-preview-step">
       <header class="step-header">
-        <p class="step-number">ÉTAPE 4 SUR 5</p>
+        <p class="step-number">ÉTAPE 4 SUR 6</p>
         <h2>Contrôle audio</h2>
         <p>${audioContent ? "Règle séparément l’extrait public et l’écoute de la track entière. Le téléchargement reste intact." : "Les aperçus audio concernent les packs musicaux uniquement."}</p>
       </header>
@@ -2630,7 +2643,7 @@ function renderLicense() {
   missionCard.innerHTML = `
     <section class="step-panel create-license-step">
       <header class="step-header">
-        <p class="step-number">ÉTAPE 5 SUR 5</p>
+        <p class="step-number">ÉTAPE 5 SUR 6</p>
         <h2>Licence d’utilisation</h2>
       </header>
 
@@ -2697,6 +2710,123 @@ function renderLicense() {
             <textarea name="customTerms" maxlength="1600" placeholder="Précisions particulières visibles par l’acheteur">${escapeHtml(license.customTerms || "")}</textarea>
           </label>
 
+        </form>
+
+        <aside class="create-license-preview-panel">
+          <p class="step-number">APERÇU ACHETEUR</p>
+          <h3>Licence affichée avant l’achat</h3>
+          <div class="create-license-preview"></div>
+        </aside>
+      </div>
+
+      <section class="final-summary create-license-final-summary">
+        ${renderSummaryRow("Titre", packData.identity.title)}
+        ${isAudioContent() ? renderSummaryRow("Situation / Usage vidéo", creatorPackUsages[packData.identity.creatorUsage] || "À choisir") : ""}
+        ${createPackV2StoreEnabled ? renderSummaryRow("Type de contenu", isAudioContent() ? "Audio" : (isMidiContent() ? "MIDI" : "Projet DAW")) : ""}
+        ${renderSummaryRow(isAudioContent() ? "Tracks" : "Ressources", String(isAudioContent() ? packData.tracks.length : packData.resources.length))}
+        ${createPackV2StoreEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
+        ${renderSummaryRow("Prix global", packData.globalIsFree ? "Gratuit" : `${normalizePrice(packData.globalPrice).toFixed(2)} €`)}
+        ${renderSummaryRow("Licence", license.name, createPackLocalV1Review && license.name !== "Licence standard Sonara")}
+      </section>
+
+      <small class="field-error" data-error="license"></small>
+      <div class="actions">
+        <button type="button" class="prev-btn">Retour</button>
+        <button type="button" class="next-btn">Continuer vers les droits</button>
+      </div>
+    </section>
+  `;
+
+  const form = document.querySelector(".create-license-editor");
+  bindCreatePackLicenseForm(form);
+  updateCreatePackLicensePreview(form);
+  document.querySelector(".create-license-reset").addEventListener("click", () => {
+    packData.license = createDefaultPackLicense();
+    renderLicense();
+  });
+
+  document.querySelector(".prev-btn").addEventListener("click", async () => {
+    syncCreatePackLicenseForm(form);
+    currentStep = 3;
+    render();
+  });
+
+  document.querySelector(".next-btn").addEventListener("click", () => {
+    syncCreatePackLicenseForm(form);
+    if (!String(packData.license?.name || "").trim()) {
+      showFieldError("license", "Donne un nom à la licence avant de continuer.");
+      return;
+    }
+    if (createPackLocalV1Review) {
+      const issues = window.SonaraLocalLicenseValidation.issues(packData.license);
+      if (issues.length) { window.SonaraLocalLicenseValidation.show(form, issues, true); return; }
+    }
+    currentStep = 5;
+    render();
+  });
+}
+
+function rightsDocumentInput(key, label, details) {
+  const files = key === "rights" ? packData.rightsEvidenceFiles : packData.contentIdEvidenceFiles;
+  return `<label class="create-evidence-label">
+    <strong>${label}</strong>
+    <input type="file" data-rights-document="${key}" multiple accept=".pdf,.png,.jpg,.jpeg,.webp">
+    <small>${details}</small>
+    <small data-rights-document-status="${key}" aria-live="polite">${files.length ? escapeHtml(files.map(file => file.name).join(", ")) : "Aucun justificatif sélectionné"}</small>
+  </label>`;
+}
+
+function privateEvidenceEntries() {
+  return [
+    ...packData.creationEvidenceFiles.map(file => ({file, kind: inferCreationEvidenceKind(file)})),
+    ...packData.rightsEvidenceFiles.map(file => ({file, kind:"rights_authorization"})),
+    ...packData.contentIdEvidenceFiles.map(file => ({file, kind:packData.contentIdProofMethod === "distributor" ? "content_id_distributor" : "content_id_studio"}))
+  ];
+}
+
+function syncRightsStep(form) {
+  if (!form) return;
+  syncTrackRightsForm(form);
+  syncHumanCreationForm(form);
+  packData.rightsDeclarationAccepted = Boolean(form.elements.rightsDeclarationAccepted?.checked);
+  packData.creatorAttestation = Boolean(form.querySelector("#creator-pack-attestation")?.checked);
+  packData.contentIdAttestation = Boolean(form.querySelector("#creator-content-id-attestation")?.checked);
+  const selector = form.elements.contentIdProofMethod;
+  if (selector && packData.contentIdProofMethod !== selector.value) {
+    packData.contentIdProofMethod = selector.value;
+    packData.contentIdEvidenceFiles = [];
+    const field = form.querySelector('[data-rights-document="contentId"]');
+    if (field) field.value = "";
+    const status = form.querySelector('[data-rights-document-status="contentId"]');
+    if (status) status.textContent = "Aucun justificatif sélectionné";
+  }
+  const help = form.querySelector("[data-content-id-proof-help]");
+  if (help) help.textContent = packData.contentIdProofMethod === "distributor"
+    ? "Fournis une capture du distributeur indiquant Content ID désactivé pour chaque track, ou une confirmation de retrait. Les titres doivent être visibles."
+    : packData.contentIdProofMethod === "studio"
+      ? "Fournis une capture des vérifications de droits de YouTube Studio sur une vidéo privée contenant les tracks du pack. Les titres et la date doivent être identifiables."
+      : "Choisis la situation correspondant à tes tracks.";
+  const rightsProof = form.querySelector("[data-conditional-rights-proof]");
+  if (rightsProof) {
+    rightsProof.hidden = !packData.tracks.some(track=>normalizeDraftTrackRightsInfo(track.rightsInfo).status==="third_party");
+    if (rightsProof.hidden && packData.rightsEvidenceFiles.length) {
+      packData.rightsEvidenceFiles=[];
+      const input=rightsProof.querySelector("input[type=file]");
+      if(input)input.value="";
+      const status=rightsProof.querySelector("[data-rights-document-status]");
+      if(status)status.textContent="Aucun justificatif sélectionné";
+    }
+  }
+  const aiFields = form.querySelector(".create-human-ai-fields");
+  if (aiFields) aiFields.hidden = !form.elements.aiAssistanceUsed?.checked;
+}
+
+function renderRights() {
+  missionCard.innerHTML = `
+    <section class="step-panel create-license-step create-rights-step">
+      <header class="step-header"><p class="step-number">ÉTAPE 6 SUR 6</p><h2>Droits d’utilisation</h2><p>Confirme tes droits et fournis les justificatifs privés avant l’envoi à la modération.</p></header>
+      <form class="create-license-editor create-rights-editor">
+        <fieldset class="create-license-fieldset"><legend>Droits sur le pack</legend>
           ${renderTrackRightsCards()}
 
           <label class="create-license-credit create-rights-declaration">
@@ -2707,6 +2837,21 @@ function renderLicense() {
             </span>
           </label>
 
+
+          <div data-conditional-rights-proof hidden>${rightsDocumentInput("rights", "Justificatif de droits tiers obligatoire", "Autorisation des titulaires des droits. Masque les informations personnelles inutiles.")}</div>
+        </fieldset>
+      ${isAudioContent() ? `<fieldset class="creator-pack-notice"><legend>Un pack pour les créateurs</legend><p>Avant l’envoi, confirme que le pack respecte les règles de publication.</p>
+      <label class="creator-pack-notice-check"><input id="creator-pack-attestation" type="checkbox" ${packData.creatorAttestation ? "checked" : ""} required><span>Je certifie que ce pack est conçu pour l’habillage vidéo / création de contenu et ne contient aucun tag vocal de producteur (producer tag).</span></label>
+      <label class="creator-pack-notice-check"><input id="creator-content-id-attestation" type="checkbox" ${packData.contentIdAttestation ? "checked" : ""} required><span>Je certifie qu’aucune track de ce pack n’est inscrite à YouTube Content ID ou à un autre système de revendication automatique, et je m’engage à ne pas l’y inscrire tant que des licences Sonara restent valides.</span></label>
+      <label class="create-evidence-label"><strong>Situation de distribution</strong>
+        <select name="contentIdProofMethod" required>
+          <option value="">Choisir une situation</option>
+          <option value="studio" ${packData.contentIdProofMethod === "studio" ? "selected" : ""}>Tracks jamais distribuées via un distributeur</option>
+          <option value="distributor" ${packData.contentIdProofMethod === "distributor" ? "selected" : ""}>Tracks déjà distribuées</option>
+        </select></label>
+        <p data-content-id-proof-help></p>
+        ${rightsDocumentInput("contentId", "Justificatif Content ID obligatoire", "Capture ou PDF daté lié aux tracks. Une preuve peut couvrir plusieurs tracks.")}
+        <p>En cas de revendication, le créateur pourra signaler le pack à la modération. Une fausse déclaration pourra entraîner une suspension du pack.</p></fieldset>` : ""}
           <section class="create-human-proof">
             <div class="create-human-proof-head">
               <div>
@@ -2719,7 +2864,7 @@ function renderLicense() {
               <input type="checkbox" name="humanCreationConfirmed" ${packData.creationProcess.humanCreationConfirmed ? "checked" : ""}>
               <span>
                 <strong>Déclaration de création humaine obligatoire</strong>
-                <small>Je confirme que cette musique a été créée principalement par un humain, que je possède les droits nécessaires et qu’elle n’a pas été générée majoritairement par une intelligence artificielle.</small>
+                <small>Je confirme que cette musique a été composée par un humain et ne contient aucune musique générée par intelligence artificielle.</small>
               </span>
             </label>
 
@@ -2747,82 +2892,42 @@ function renderLicense() {
 
             <label><span>Commentaire sur le processus de création</span><textarea name="creationProcessComment" maxlength="1600" placeholder="Optionnel : composition, enregistrement, arrangement, mix…">${escapeHtml(packData.creationProcess.processComment || "")}</textarea></label>
             <label class="create-evidence-label">
-              <span>${escapeHtml(createPackTranslate("Justificatifs privés (facultatif)"))}</span>
+              <span>${escapeHtml(createPackTranslate("Justificatif privé de création (facultatif)"))}</span>
               <input type="file" class="create-evidence-files" multiple accept=".mid,.midi,.flp,.als,.rpp,.cpr,.ptx,.song,.logicx,.wav,.mp3,.flac,.aif,.aiff,.zip,.pdf,.png,.jpg,.jpeg,.webp,.txt">
-              <small>${escapeHtml(createPackTranslate("Maximum 8 fichiers, 100 Mo chacun. Visibles uniquement par la modération."))}</small>
+              <small>${escapeHtml(createPackTranslate("Projet DAW, MIDI ou capture du projet, fournis si tu le souhaites ou à la demande de la modération. Maximum 8 justificatifs au total, 100 Mo chacun."))}</small>
               <small class="create-evidence-summary" aria-live="polite"></small>
             </label>
           </section>
-        </form>
 
-        <aside class="create-license-preview-panel">
-          <p class="step-number">APERÇU ACHETEUR</p>
-          <h3>Licence affichée avant l’achat</h3>
-          <div class="create-license-preview"></div>
-        </aside>
-      </div>
-
-      <section class="final-summary create-license-final-summary">
-        ${renderSummaryRow("Titre", packData.identity.title)}
-        ${isAudioContent() ? renderSummaryRow("Situation / Usage vidéo", creatorPackUsages[packData.identity.creatorUsage] || "À choisir") : ""}
-        ${createPackV2StoreEnabled ? renderSummaryRow("Type de contenu", isAudioContent() ? "Audio" : (isMidiContent() ? "MIDI" : "Projet DAW")) : ""}
-        ${renderSummaryRow(isAudioContent() ? "Tracks" : "Ressources", String(isAudioContent() ? packData.tracks.length : packData.resources.length))}
-        ${createPackV2StoreEnabled ? renderSummaryRow("Destiné principalement à", primaryAudienceLabel(packData.identity.primaryAudience)) : ""}
-        ${renderSummaryRow("Prix global", packData.globalIsFree ? "Gratuit" : `${normalizePrice(packData.globalPrice).toFixed(2)} €`)}
-        ${renderSummaryRow("Licence", license.name, createPackLocalV1Review && license.name !== "Licence standard Sonara")}
-      </section>
-
-      <small class="field-error" data-error="license"></small>
-      ${isAudioContent() ? `<fieldset class="creator-pack-notice"><legend>Un pack pour les créateurs</legend><p>Avant l’envoi, confirme que le pack respecte les règles de publication.</p>
-      <label class="creator-pack-notice-check"><input id="creator-pack-attestation" type="checkbox" required><span>Je certifie que ce pack est conçu pour l’habillage vidéo / création de contenu et ne contient aucun tag vocal de producteur (producer tag).</span></label>
-      <label class="creator-pack-notice-check"><input id="creator-content-id-attestation" type="checkbox" required><span>Je certifie qu’aucune track de ce pack n’est inscrite à YouTube Content ID ou à un autre système de revendication automatique, et je m’engage à ne pas l’y inscrire tant que des licences Sonara restent valides.</span></label>
-      <p>En cas de revendication, le créateur pourra signaler le pack à la modération. Une fausse déclaration pourra entraîner une suspension du pack.</p></fieldset>` : ""}
+      </form>
+      <small class="field-error" data-error="rights"></small>
       <section class="submit-error" data-i18n-whole-text hidden></section>
-
-      <div class="actions">
-        <button type="button" class="prev-btn">Retour</button>
-        <button type="button" class="submit-btn">${escapeHtml(createPackTranslate("Envoyer à la modération"))}</button>
-      </div>
-    </section>
-  `;
-
-  const form = document.querySelector(".create-license-editor");
-  bindCreatePackLicenseForm(form);
+      <div class="actions"><button type="button" class="prev-btn">Retour</button>
+        <button type="button" class="submit-btn">Envoyer à la modération</button></div>
+    </section>`;
+  const form = missionCard.querySelector(".create-rights-editor");
   bindTrackRightsForm(form);
-  updateCreatePackLicensePreview(form);
-  const aiToggle = form.elements.aiAssistanceUsed;
-  const aiFields = form.querySelector(".create-human-ai-fields");
-  document.querySelector(".create-license-reset").addEventListener("click", () => {
-    packData.license = createDefaultPackLicense();
-    renderLicense();
+  form.addEventListener("input", () => { syncRightsStep(form); clearFieldError("rights"); });
+  form.addEventListener("change", () => { syncRightsStep(form); clearFieldError("rights"); });
+  form.querySelectorAll("[data-rights-document]").forEach(input => {
+    input.addEventListener("change", () => {
+      const key=input.dataset.rightsDocument;
+      const files=Array.from(input.files || []);
+      const status=form.querySelector(`[data-rights-document-status="${key}"]`);
+      const stateKey=key === "rights" ? "rightsEvidenceFiles" : "contentIdEvidenceFiles";
+      if(files.length > 8 || files.some(file=>file.size<=0 || file.size>100*1024*1024 || !/\.(pdf|png|jpe?g|webp)$/i.test(file.name))){
+        input.value="";
+        packData[stateKey]=[];
+        status.textContent="Fichier refusé : PDF ou image, maximum 100 Mo.";
+      } else {
+        packData[stateKey]=files;
+        status.textContent=files.length ? files.map(file=>file.name).join(", ") : "Aucun justificatif sélectionné";
+      }
+    });
   });
-
-  document.querySelector(".prev-btn").addEventListener("click", async () => {
-    syncCreatePackLicenseForm(form);
-    syncTrackRightsForm(form);
-    currentStep = 3;
-    render();
-  });
-
-  document.querySelector(".submit-btn").addEventListener("click", () => {
-    syncCreatePackLicenseForm(form);
-    syncTrackRightsForm(form);
-    syncHumanCreationForm(form);
-    if (createPackLocalV1Review) {
-      const issues = window.SonaraLocalLicenseValidation.issues(packData.license);
-      if (issues.length) { window.SonaraLocalLicenseValidation.show(form, issues, true); return; }
-    }
-    packData.rightsDeclarationAccepted = Boolean(form.elements.rightsDeclarationAccepted?.checked);
-    if (isAudioContent()) {
-      const attestation = document.getElementById("creator-pack-attestation");
-      if (!attestation.reportValidity()) return;
-      packData.creatorAttestation = attestation.checked;
-      const contentIdAttestation = document.getElementById("creator-content-id-attestation");
-      if (!contentIdAttestation.reportValidity()) return;
-      packData.contentIdAttestation = contentIdAttestation.checked;
-    }
-    submitPack();
-  });
+  syncRightsStep(form);
+  missionCard.querySelector(".prev-btn").addEventListener("click", () => {syncRightsStep(form);currentStep=4;render();});
+  missionCard.querySelector(".submit-btn").addEventListener("click", () => {syncRightsStep(form);submitPack();});
 }
 
 function primaryAudienceLabel(value) {
@@ -3071,7 +3176,7 @@ async function submitPack() {
 
     formData.append("packData", JSON.stringify(finalPack));
     formData.append("coverPack", packData.identity.coverFile);
-    packData.creationEvidenceFiles.slice(0, 8).forEach((file, index) => {
+    privateEvidenceEntries().forEach(({file}, index) => {
       formData.append(`creationEvidence_${index}`, file, file.name);
     });
 
@@ -3120,6 +3225,8 @@ async function submitPack() {
   } catch (error) {
     submissionLoader?.close();
     if (createPackLocalV1Review && error.code === "LICENSE_CONTRADICTION") {
+      currentStep=4;
+      render();
       window.SonaraLocalLicenseValidation.show(document.querySelector(".create-license-editor"), error.issues?.length ? error.issues : [{code:"INVALID"}], true);
     } else {
       submitError.hidden = false;
@@ -3280,7 +3387,7 @@ function buildFinalPack() {
     },
     rightsDeclarationAccepted: packData.rightsDeclarationAccepted === true,
     creationProcess: { ...packData.creationProcess, declaredAt: new Date().toISOString() },
-    creationEvidenceKinds: packData.creationEvidenceFiles.slice(0, 8).map(inferCreationEvidenceKind),
+    creationEvidenceKinds: privateEvidenceEntries().map(entry=>entry.kind),
     status: "pending",
     createdAt: new Date().toISOString()
   };
@@ -3463,37 +3570,26 @@ function validateEverything() {
     };
   }
 
-  if (packData.rightsDeclarationAccepted !== true) {
-    return {
-      valid: false,
-      step: 4,
-      show: () => showFieldError("license", "Confirme la déclaration de droits avant l’envoi.")
-    };
+  if (createPackLocalV1Review) {
+    const issues = window.SonaraLocalLicenseValidation.issues(packData.license);
+    if (issues.length) return { valid:false, step:4, show:()=>window.SonaraLocalLicenseValidation.show(document.querySelector(".create-license-editor"),issues,true) };
   }
-
+  const rightsError = message => ({ valid:false, step:5, show:()=>showFieldError("rights",message) });
+  if (packData.rightsDeclarationAccepted !== true) return rightsError("Confirme la déclaration de droits avant l’envoi.");
+  if (packData.tracks.some(track=>normalizeDraftTrackRightsInfo(track.rightsInfo).status==="third_party") && !packData.rightsEvidenceFiles.length) return rightsError("Ajoute le justificatif des droits tiers.");
   if (isAudioContent()) {
-    if (packData.contentIdAttestation !== true) {
-      return { valid: false, step: 4, show: () => showFieldError("license", "Confirme la déclaration Content ID avant l’envoi.") };
-    }
-    const invalidRights = packData.tracks.findIndex(track => {
-      const rights = normalizeDraftTrackRightsInfo(track.rightsInfo);
-      return rights.status === "third_party" &&
-        (rights.kinds.length === 0 || rights.permissionsConfirmed !== true);
+    if (packData.creatorAttestation !== true) return rightsError("Confirme que le pack est conçu pour la création de contenu et sans tag vocal.");
+    if (packData.contentIdAttestation !== true) return rightsError("Confirme la déclaration Content ID avant l’envoi.");
+    if (!["studio","distributor"].includes(packData.contentIdProofMethod) || !packData.contentIdEvidenceFiles.length) return rightsError("Choisis la situation de distribution et ajoute le justificatif Content ID.");
+    const invalidRights=packData.tracks.findIndex(track=>{
+      const rights=normalizeDraftTrackRightsInfo(track.rightsInfo);
+      return rights.management==="content_id" || (rights.status==="third_party" && (!rights.kinds.length || rights.permissionsConfirmed!==true));
     });
-    if (invalidRights !== -1) {
-      return { valid: false, step: 4,
-        show: () => showFieldError("license", `Précise les droits tiers et confirme les autorisations pour la track ${invalidRights + 1}.`) };
-    }
+    if(invalidRights!==-1) return rightsError(`Vérifie les droits de la track ${invalidRights+1} : aucune inscription Content ID ni autorisation de tiers manquante.`);
   }
-
-  if (packData.creationProcess?.humanCreationConfirmed !== true) {
-    return {
-      valid: false,
-      step: 4,
-      show: () => showFieldError("license", "Confirme la déclaration de création humaine avant l’envoi.")
-    };
-  }
-
+  if (packData.creationProcess?.humanCreationConfirmed !== true) return rightsError("Confirme la déclaration de création humaine.");
+  // La preuve de création humaine peut être demandée par la modération en cas de doute.
+  if (privateEvidenceEntries().length > 8) return rightsError("Maximum 8 justificatifs privés au total.");
   return { valid: true };
 }
 
@@ -3757,11 +3853,9 @@ async function persistCurrentScreen() {
     if (licenseForm) {
       packData.license = readCreatePackLicenseForm(licenseForm);
       syncCreateDurationForm(licenseForm);
-      syncTrackRightsForm(licenseForm);
-      syncHumanCreationForm(licenseForm);
-      packData.rightsDeclarationAccepted = Boolean(licenseForm.elements.rightsDeclarationAccepted?.checked);
     }
   }
+  if (currentStep === 5) syncRightsStep(document.querySelector(".create-rights-editor"));
 }
 
 async function saveDraftNow() {

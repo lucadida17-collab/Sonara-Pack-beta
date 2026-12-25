@@ -86,6 +86,8 @@ const INCIDENT_TYPES = Object.freeze([
   "UNAUTHORIZED_MUSIC_REPUBLICATION",
   "UNAUTHORIZED_REDISTRIBUTION",
   "FALSE_OWNERSHIP_CLAIM",
+  "CONTENT_ID_CLAIM",
+  "CREATOR_PACK_POLICY_VIOLATION",
   "OTHER_RIGHTS_VIOLATION"
 ]);
 
@@ -713,6 +715,7 @@ function createLicenseProtection(options = {}) {
       evidence: Array.isArray(input.evidence)
         ? input.evidence.map((item) => text(item, 1200)).filter(Boolean).slice(0, 20)
         : [text(input.evidence, 1200)].filter(Boolean),
+      ...(environment === "local" && input.reportProof ? {reportProof:input.reportProof}:{}),
       status: "PENDING",
       createdAt,
       reviewedAt: null,
@@ -875,8 +878,12 @@ function createLicenseProtection(options = {}) {
     return store.findOne({ recordType: "LICENSE_RECEIPT", downloadId: text(downloadId, 220) });
   }
 
-  async function recordsByType(recordType, limit = 200) {
-    return store.find({ recordType }, { limit });
+  async function recordsByType(recordType, limit = 200, statuses = null) {
+    const filter = { recordType };
+    if (recordType === "RIGHTS_INCIDENT" && Array.isArray(statuses) && statuses.length) {
+      filter.status = { $in: statuses.filter(status => INCIDENT_STATUSES.includes(status)) };
+    }
+    return store.find(filter, { limit });
   }
 
   return {

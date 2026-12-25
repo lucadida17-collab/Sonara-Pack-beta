@@ -1724,7 +1724,93 @@ async function shareCurrentPack() {
   }
 }
 
+function packReportMarkup(pack) {
+  if (!pack?.id || pack.isAutoPlaylist) return "";
+  return `<button type="button" class="pack-report-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4m0 1c5-4 9 4 14 0v11c-5 4-9-4-14 0"/></svg><span>Signaler ce pack</span></button>`;
+}
+
+function openCreatorPackReport(pack) {
+  if(!pack?.id || pack.isAutoPlaylist || document.querySelector(".pack-report-dialog"))return;
+  const profile=getStoredPackProfile();
+  const accountId=String(profile?.accountId||profile?.id||"").trim();
+  if(!accountId || !window.SonaraSession?.getToken?.()){
+    showPopup({title:"Connexion requise",message:"Connecte-toi à ton compte Sonara pour signaler un pack."});
+    return;
+  }
+  const localDossier=getCommercialState()?.confirmedByApi===true && getCommercialState()?.environment==="local";
+  const dialog=document.createElement("dialog");
+  dialog.className="pack-report-dialog";
+  dialog.innerHTML=`<form class="pack-report-form">
+    <header><div><h2>Signaler ce pack</h2><p data-user-content>${escapePackLicenseHtml(pack.title||"Pack Sonara")}</p></div><button type="button" data-report-close aria-label="Fermer">×</button></header>
+    <p>Ton signalement sera examiné par la modération. Rien n'est retiré automatiquement.</p>
+    <label>Motif<select name="reportReason" required><option value="">Choisir un motif</option><option value="content_id">Revendication Content ID / automatique</option><option value="rights_ai">Droits ou musique générée par IA</option><option value="format">Tag vocal / format Type Beat non adapté</option></select></label>
+    ${Array.isArray(pack.tracks)&&pack.tracks.length ? `<label>Track concernée<select name="trackId"><option value="">Pack complet</option>${pack.tracks.map(track=>`<option value="${escapePackLicenseHtml(String(track.id||""))}">${escapePackLicenseHtml(track.title||"Track")}</option>`).join("")}</select></label>`:""}
+    <label data-report-platform hidden>Plateforme concernée<select name="externalPlatform"><option value="">Choisir une plateforme</option><option>YouTube</option><option>TikTok</option><option>Twitch</option><option>Instagram</option><option>Facebook</option><option value="other">Autre plateforme</option></select></label>
+    <label data-report-platform-other hidden>Nom de la plateforme<input name="externalPlatformOther" maxlength="120" placeholder="Précise la plateforme" disabled></label>
+    <label>Lien du contenu (facultatif)<input type="url" name="externalUrl" maxlength="1200" placeholder="https://…"><small>Colle le lien de la vidéo, du live ou du contenu concerné, si tu l’as.</small></label>
+    <label>Décris le problème<textarea name="message" minlength="10" maxlength="1000" required placeholder="Que s’est-il passé ?"></textarea></label>
+    <label>Référence de revendication ou lien de preuve (facultatif)<input name="evidence" maxlength="1200" placeholder="Identifiant de revendication ou adresse https://…"><small>Si tu as un identifiant de réclamation ou un lien vers une preuve, indique-le ici. Sinon, joins une capture dans le champ suivant lorsqu’il est disponible.</small></label>
+    ${localDossier? `<label>Joindre un justificatif privé (PNG, JPG ou PDF · 1 Mo maximum)<input type="file" name="reportProofFile" accept="image/png,image/jpeg,application/pdf"><small>Clique sur Choisir un fichier pour joindre une capture de la revendication ou un document PDF. Masque les informations personnelles inutiles. Le fichier est visible uniquement dans Founder.</small></label>`:""}
+    <p class="pack-report-status" role="status" aria-live="polite"></p>
+    <button class="pack-report-send" type="submit">Envoyer à la modération</button>
+  </form>`;
+  document.body.append(dialog);
+  const form=dialog.querySelector("form");
+  const button=form.querySelector(".pack-report-send"), status=form.querySelector(".pack-report-status");
+  const close=dialog.querySelector("[data-report-close]");
+  close.addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+  const refreshReportPlatform = () => {
+    const claim=form.elements.reportReason.value==="content_id";
+    const platform=form.elements.externalPlatform, other=form.elements.externalPlatformOther;
+    form.querySelector("[data-report-platform]").hidden=!claim;
+    platform.required=claim;
+    platform.disabled=!claim;
+    if(!claim)platform.value="";
+    const custom=claim && platform.value==="other";
+    form.querySelector("[data-report-platform-other]").hidden=!custom;
+    other.required=custom;
+    other.disabled=!custom;
+    if(!custom)other.value="";
+  };
+  form.elements.reportReason.addEventListener("change",refreshReportPlatform);
+  form.elements.externalPlatform.addEventListener("change",refreshReportPlatform);
+  refreshReportPlatform();
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(button.disabled || !form.reportValidity())return;
+    if(form.elements.message.value.trim().length<10){status.textContent="Décris le problème en au moins 10 caractères.";return;}
+    button.disabled=true; button.textContent="Envoi…";status.textContent="";
+    try{
+      const data=Object.fromEntries(new FormData(form));
+      delete data.reportProofFile;
+      if(data.externalPlatform==="other"){
+        data.externalPlatform=String(data.externalPlatformOther||"").trim();
+        if(!data.externalPlatform)throw new Error("Précise la plateforme concernée.");
+      }
+      delete data.externalPlatformOther;
+      const proof=form.elements.reportProofFile?.files?.[0];
+      if(proof){
+        if(proof.size>1024*1024)throw new Error("Choisis un justificatif de 1 Mo maximum.");
+        const base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=()=>reject(new Error("Lecture du justificatif impossible."));reader.readAsDataURL(proof);});
+        data.reportProof={name:proof.name,type:proof.type,base64};
+      }
+      if(localDossier && data.reportReason==="content_id" && !data.externalUrl?.trim() && !data.evidence?.trim() && !data.reportProof)throw new Error("Ajoute le lien du contenu, une référence de revendication ou un justificatif.");
+      const response=await fetch(`${API_URL}/api/support/tickets`,{method:"POST",headers:{"Content-Type":"application/json","Authorization":`Bearer ${window.SonaraSession.getToken()}`},
+        body:JSON.stringify({...data,accountId,packId:String(pack.id),category:"creator_pack_report",subject:"Signalement créateur",role:profile.role||"user"})});
+      const result=await response.json();
+      if(!response.ok||result.success!==true)throw new Error(result.message||"Impossible d’envoyer le signalement.");
+      status.textContent="Signalement reçu. La modération va examiner ton dossier.";
+      button.textContent="Signalement envoyé";
+      form.querySelectorAll("input,textarea,select").forEach(field=>field.disabled=true);
+    }catch(error){status.textContent=error.message||"Le signalement n’a pas pu être envoyé.";button.disabled=false;button.textContent="Réessayer";}
+  });
+  dialog.showModal();
+  window.SonaraI18n?.refresh?.();
+}
+
 function bindPackShareButton() {
+  document.querySelectorAll(".pack-report-button").forEach(button=>button.addEventListener("click",()=>openCreatorPackReport(packData)));
   document.querySelectorAll(".pack-share-button").forEach((button) => {
     window.SonaraShareIcon?.apply(button);
     button.addEventListener("click", (event) => {
@@ -1804,6 +1890,7 @@ function renderResourcePack() {
           </button>
           <button class="btn-acheter-desktop">${escapePackLicenseHtml(packActionLabel || "Voir le prix")}</button>
           ${preV1 && futurePackPrice && futurePackPrice !== "Gratuit" ? `<small class="pre-v1-price-note">Prix prévu : ${escapePackLicenseHtml(futurePackPrice)}</small>` : ""}
+          ${packReportMarkup(packData)}
         </div>
       </div>
 
@@ -2020,6 +2107,7 @@ function renderPack() {
         </button>`}
          <button class="btn-acheter-desktop">${packActionLabel}</button>
          ${plannedPriceMarkup}
+         ${packReportMarkup(packData)}
       </div>
       ${window.SonaraPackStats?.renderPackHero(packData) || ""}
       ${window.SonaraPackStats?.renderNav("desktop") || ""}

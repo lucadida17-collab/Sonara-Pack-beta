@@ -42,6 +42,9 @@ const {
   packRequiresRightsReview,
 } = require("./backend/features/licenses/license-protection");
 const humanCreationModeration = require("./backend/features/moderation/human-creation");
+const {prepareCreatorPackReport} = require("./backend/features/moderation/creator-pack-report");
+const {makeSession,findSession,createAccountGate,isPermanentlyBanned} = require("./backend/security/account-security");
+const creatorPackPolicy = require("./backend/features/moderation/creator-pack-policy");
 const {
   registerHumanCreationReviewRoutes,
 } = require("./backend/features/moderation/human-review-routes");
@@ -550,6 +553,34 @@ app.post(
 
 app.use(express.json({ limit: "2mb" }));
 app.use(rejectUnsafeJsonKeys);
+// TEST conserve son authentification historique. Pour les nouveaux signalements,
+// émettre un jeton après connexion vérifiée, sans modifier les mots de passe ni les autres routes.
+const testReportAuth = createAccountGate({
+  findTokenAccount: async digest=>{
+    const rootUser=await usersCollection.findOne({"accounts.authSessions.tokenHash":digest});
+    const account=rootUser?.accounts?.find(candidate=>findSession(candidate,digest));
+    return account?{rootUser,account}:null;
+  },
+  saveAccount:(rootUser,account)=>saveAccountState(rootUser,account),
+  findAccountById:id=>findRootAndAccountById(id)
+});
+app.use((req,res,next)=>{
+  if(req.method!=="POST"||req.path!=="/api/login")return next();
+  const send=res.json.bind(res);
+  res.json=function(payload){
+    const id=String(payload?.account?.accountId||payload?.account?.id||"");
+    if(!payload?.success||res.statusCode!==200||!id)return send(payload);
+    (async()=>{
+      const match=await findRootAndAccountById(id);
+      if(!match?.account||isPermanentlyBanned(match.account))return send(payload);
+      const token=makeSession(match.account);
+      await saveAccountState(match.rootUser,match.account);
+      return send({...payload,sessionToken:token});
+    })().catch(()=>{if(!res.headersSent)res.status(503).json({success:false,error:"Session TEST indisponible."});});
+    return res;
+  };
+  next();
+});
 if (v2Policy.syncEnabled) {
   registerSonaraSyncEngine(app);
 }
@@ -1147,6 +1178,10 @@ async function validatePendingPackRequest(req) {
     };
   }
 
+  if (String(pack.contentType || "audio").toLowerCase() === "audio") {
+    const issue=creatorPackPolicy.recordContentIdAttestation(pack);
+    if(issue) return {valid:false,status:422,...issue};
+  }
   delete pack.description;
 
   const title = String(pack.title || "").trim();
@@ -1563,6 +1598,8 @@ async function validatePendingPackRequest(req) {
     }
     expectedFields.add(evidenceFile.fieldname);
   }
+  const rightsEvidenceValidation = humanCreationModeration.validateRightsEvidence(pack, evidenceFiles);
+  if (!rightsEvidenceValidation.valid) return rightsEvidenceValidation;
   const unexpectedFile = files.find(
     (file) => !expectedFields.has(file.fieldname),
   );
@@ -6962,7 +6999,17 @@ app.post("/api/support/tickets", async (req, res) => {
     }
 
     let rightsIncident = null;
-    if (String(category) === "rights_incident") {
+    let creatorReport = null;
+    if (String(category) === "creator_pack_report") {
+      const match=await testReportAuth.authenticate(req);
+      if(match?.account) req.sonaraIdentity={account:match.account,accountId:String(match.account.accountId||match.account.id),rootId:String(match.rootUser.id||match.rootUser._id||"")};
+      if(!req.sonaraIdentity || String(accountId)!==String(req.sonaraIdentity.accountId))
+        return res.status(403).json({success:false,message:"Compte déclarant invalide."});
+      const reportPack = await packsCollection.findOne({id:String(packId).trim()});
+      creatorReport = prepareCreatorPackReport({identity:req.sonaraIdentity,pack:reportPack,body:req.body});
+      if(!creatorReport.ok) return res.status(creatorReport.status).json({success:false,message:creatorReport.message});
+      rightsIncident=await licenseProtection.createIncident(creatorReport.incident);
+    } else if (String(category) === "rights_incident") {
       if (
         !String(packId).trim() ||
         !String(externalPlatform).trim() ||
@@ -7039,12 +7086,13 @@ app.post("/api/support/tickets", async (req, res) => {
     const ticket = {
       id: `ticket_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
       ticketId: `SP-${Date.now().toString().slice(-8)}`,
-      rootUserId: String(rootUserId),
+      rootUserId: String(creatorReport ? (req.sonaraIdentity.rootId) : rootUserId),
       accountId: String(accountId),
-      pseudo: String(pseudo).trim(),
-      email: String(email).trim().toLowerCase(),
-      role: String(role),
+      pseudo: String(creatorReport ? (req.sonaraIdentity.account?.pseudo || req.sonaraIdentity.account?.artistname || '') : pseudo).trim(),
+      email: String(creatorReport ? (req.sonaraIdentity.account?.mail || req.sonaraIdentity.account?.email || '') : email).trim().toLowerCase(),
+      role: String(creatorReport ? (req.sonaraIdentity.account?.role || 'user') : role),
       category: String(category),
+      ...(creatorReport ? {packId:creatorReport.incident.packId, reportReason:creatorReport.label} : {}),
       subject: String(subject).trim(),
       message: String(message).trim(),
       incidentId: rightsIncident?.incidentId || null,
@@ -7060,7 +7108,7 @@ app.post("/api/support/tickets", async (req, res) => {
         : null,
       status: "open",
       replies: [],
-      priority: ["security", "rights_incident"].includes(String(category))
+      priority: ["security", "rights_incident", "creator_pack_report"].includes(String(category))
         ? "urgent"
         : "normal",
       createdAt,

@@ -5,11 +5,11 @@
   const STORAGE_NAMESPACE = "sonaraAnnouncements";
   const ANNOUNCEMENTS = Object.freeze({
     user: Object.freeze({
-      version: "PRE_V1_1",
+      version: "PRE_V1_2",
       seenField: "lastSeenHomeAnnouncement"
     }),
     artist: Object.freeze({
-      version: "PRE_V1_1",
+      version: "PRE_V1_2",
       seenField: "lastSeenCreatorAnnouncement"
     })
   });
@@ -198,6 +198,12 @@
     }
   }
 
+  const PLATFORM_RULES = Object.freeze([
+    "Aucune musique générée par intelligence artificielle.",
+    "Aucune inscription à YouTube Content ID ni à un autre système de revendication automatique.",
+    "Aucun tag vocal de producteur ni format Type Beat destiné aux rappeurs ou chanteurs dans le catalogue des créateurs."
+  ]);
+
   function getCopy(audience) {
     if (audience === "artist") {
       return {
@@ -209,6 +215,8 @@
         highlight: "Les prix que vous définissez aujourd’hui sont conservés pour la V1.",
         closing: "Continuez à publier pendant la Pre-V1 : votre activité commence déjà à construire votre présence sur la plateforme avant le lancement commercial.",
         info: "Bank et les paiements seront disponibles lors de la V1.",
+        rulesLead: "Pour publier un pack, vous devez disposer des droits nécessaires et respecter ces règles.",
+        rulesClosing: "Tout manquement peut être signalé. La modération examinera les justificatifs et prendra les mesures adaptées.",
         action: "Continuer"
       };
     }
@@ -222,6 +230,8 @@
       highlight: "La V1 introduira ensuite le lancement commercial de la plateforme.",
       closing: "",
       info: "",
+      rulesLead: "Pour protéger vos créations, les artistes doivent respecter ces règles.",
+      rulesClosing: "Si un pack ne respecte pas ces règles ou provoque une revendication, utilisez le bouton Signaler ce pack. Nous examinerons le dossier et prendrons les mesures nécessaires.",
       action: "Découvrir Sonara Pack"
     };
   }
@@ -306,6 +316,12 @@
             <strong>${copy.highlight}</strong>
           </div>
 
+          <section class="pre-v1-platform-rules" aria-labelledby="pre-v1-rules-${audience}">
+            <h3 id="pre-v1-rules-${audience}">Règles de la plateforme</h3>
+            <p>${copy.rulesLead}</p>
+            <ul>${PLATFORM_RULES.map(rule=>`<li>${rule}</li>`).join("")}</ul>
+            <p class="pre-v1-rules-closing">${copy.rulesClosing}</p>
+          </section>
           ${copy.closing ? `<p>${copy.closing}</p>` : ""}
 
           ${copy.info ? `

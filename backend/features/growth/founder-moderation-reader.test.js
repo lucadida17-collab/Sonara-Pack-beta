@@ -113,3 +113,13 @@ test("la session ne garde pas la clé, expire et est révoquée par rotation", a
   time += 30 * 24 * 60 * 60 * 1000;
   assert.equal((await f.get(api, null, cookie)).code, 401);
 });
+
+
+test("le signalement Content ID arrive dans la vue de lecture seule sans justificatifs privés",async()=>{
+ const id="rights_incident_123_0123456789abcdef";
+ const f=fixture({loadReports:async()=>[{incidentId:id,incidentType:"CONTENT_ID_CLAIM",createdAt:"2026-12-17T19:00:00.000Z",evidence:["private"]}]});
+ const r=await f.get(api,secret);
+ assert.equal(r.code,200);
+ assert.equal(r.body.reports[0].type,"CONTENT_ID_CLAIM");
+ assert.ok(!JSON.stringify(r.body).includes("private"));
+});

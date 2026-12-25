@@ -61,6 +61,7 @@ const {
   FINGERPRINT_STATUS,
 } = require("./backend/features/licenses/license-protection");
 const humanCreationModeration = require("./backend/features/moderation/human-creation");
+const {prepareCreatorPackReport} = require("./backend/features/moderation/creator-pack-report");
 const {
   registerHumanCreationReviewRoutes,
 } = require("./backend/features/moderation/human-review-routes");
@@ -1931,6 +1932,8 @@ async function validatePendingPackRequest(req) {
     }
     expectedFields.add(evidenceFile.fieldname);
   }
+  const rightsEvidenceValidation = humanCreationModeration.validateRightsEvidence(pack, evidenceFiles);
+  if (!rightsEvidenceValidation.valid) return rightsEvidenceValidation;
   const unexpectedFile = files.find(
     (file) => !expectedFields.has(file.fieldname),
   );
@@ -7561,7 +7564,15 @@ app.post("/api/support/tickets", async (req, res) => {
       if(!pack)return res.status(400).json({success:false,message:"Indique la référence d’un pack publié."});
     }
     let rightsIncident = null;
-    if (String(category) === "rights_incident") {
+    let creatorReport = null;
+    if (String(category) === "creator_pack_report") {
+      if(!req.sonaraIdentity || String(accountId)!==String(req.sonaraIdentity.accountId))
+        return res.status(403).json({success:false,message:"Compte déclarant invalide."});
+      const reportPack = await packsCollection.findOne({id:String(packId).trim()});
+      creatorReport = prepareCreatorPackReport({identity:req.sonaraIdentity,pack:reportPack,body:req.body});
+      if(!creatorReport.ok) return res.status(creatorReport.status).json({success:false,message:creatorReport.message});
+      rightsIncident=await licenseProtection.createIncident(creatorReport.incident);
+    } else if (String(category) === "rights_incident") {
       if (
         !String(packId).trim() ||
         !String(externalPlatform).trim() ||
@@ -7638,12 +7649,13 @@ app.post("/api/support/tickets", async (req, res) => {
     const ticket = {
       id: `ticket_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
       ticketId: `SP-${Date.now().toString().slice(-8)}`,
-      rootUserId: String(rootUserId),
+      rootUserId: String(creatorReport ? (req.sonaraIdentity.rootId) : rootUserId),
       accountId: String(accountId),
-      pseudo: String(pseudo).trim(),
-      email: String(email).trim().toLowerCase(),
-      role: String(role),
+      pseudo: String(creatorReport ? (req.sonaraIdentity.account?.pseudo || req.sonaraIdentity.account?.artistname || '') : pseudo).trim(),
+      email: String(creatorReport ? (req.sonaraIdentity.account?.mail || req.sonaraIdentity.account?.email || '') : email).trim().toLowerCase(),
+      role: String(creatorReport ? (req.sonaraIdentity.account?.role || 'user') : role),
       category: String(category),
+      ...(creatorReport ? {packId:creatorReport.incident.packId, reportReason:creatorReport.label} : {}),
       ...(String(category)==="creator_pack_format"?{packId:String(packId).trim(),reportReason:creatorPackPolicy.REPORT_LABEL}:{}),
       subject: String(subject).trim(),
       message: String(message).trim(),
@@ -7660,7 +7672,7 @@ app.post("/api/support/tickets", async (req, res) => {
         : null,
       status: "open",
       replies: [],
-      priority: ["security", "rights_incident"].includes(String(category))
+      priority: ["security", "rights_incident", "creator_pack_report"].includes(String(category))
         ? "urgent"
         : "normal",
       createdAt,

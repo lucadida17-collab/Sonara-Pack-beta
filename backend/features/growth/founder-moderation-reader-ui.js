@@ -6,6 +6,8 @@
     UNAUTHORIZED_MUSIC_REPUBLICATION: "Republication non autorisée",
     UNAUTHORIZED_REDISTRIBUTION: "Redistribution non autorisée",
     FALSE_OWNERSHIP_CLAIM: "Revendication de propriété contestée",
+    CONTENT_ID_CLAIM: "Revendication Content ID",
+    CREATOR_PACK_POLICY_VIOLATION: "Format du pack non conforme",
     OTHER_RIGHTS_VIOLATION: "Autre signalement de droits",
     artist_rejection: "Refus artiste", pack_rejection: "Refus de pack",
     suspension: "Suspension", ban: "Bannissement",

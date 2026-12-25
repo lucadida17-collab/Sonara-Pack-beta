@@ -4437,3 +4437,17 @@ body.create-flow-has-cover .create-pack .sonara-identity-flow {
 }
 .create-pack .step-panel .actions .next-btn { border-color:rgba(255,255,255,.8)!important; }
 .create-pack .step-panel .actions .prev-btn:hover,.create-pack .step-panel .actions .next-btn:hover { background:rgba(255,255,255,.10)!important;border-color:white!important; }
+
+
+/* Droits d'utilisation — garde les contours et surfaces Sonara Flow. */
+.create-pack .create-rights-step .create-rights-editor{
+  width:100%;min-width:0;box-sizing:border-box;display:grid;gap:16px;
+  background:rgba(255,255,255,.025);border:1px solid rgba(255,255,255,.26);
+}
+.create-pack .create-rights-step .create-rights-editor fieldset,
+.create-pack .create-rights-step .create-human-proof{min-width:0;background:transparent;border:1px solid rgba(255,255,255,.24);border-radius:16px}
+.create-pack .create-rights-step .create-evidence-label{display:grid;gap:7px;min-width:0;margin:12px 0}
+.create-pack .create-rights-step .create-evidence-label input,
+.create-pack .create-rights-step .create-evidence-label select{width:100%;max-width:100%;min-width:0;box-sizing:border-box;border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:10px;background:rgba(15,18,29,.55);color:inherit}
+.create-pack .create-rights-step .create-evidence-label small{overflow-wrap:anywhere;line-height:1.5}
+@media(max-width:600px){.create-pack .create-rights-step .create-rights-editor{padding:12px;gap:12px}.create-pack .create-rights-step .create-rights-editor fieldset{padding:10px}}

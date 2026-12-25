@@ -303,3 +303,20 @@ test("I — Local / Test / Main restent séparés", async () => {
   assert.equal((await testEnv.service.accountEvidence("main_acc")).acceptances.length, 0);
   assert.equal((await main.service.accountEvidence("main_acc")).acceptances.length, 1);
 });
+
+test("files indépendantes de signalements : les archives ne masquent pas un dossier actif", async () => {
+  const { service } = await createLocalService("local-incident-queues");
+  const pending = await service.createIncident({ reportedAccountId:"test", reason:"Test actif" });
+  const rejected = await service.createIncident({ reportedAccountId:"test", reason:"Test rejeté" });
+  const confirmed = await service.createIncident({ reportedAccountId:"test", reason:"Test confirmé" });
+  await service.reviewIncident(rejected.incidentId,{status:"REJECTED",reviewedBy:"founder"});
+  await service.reviewIncident(confirmed.incidentId,{status:"CONFIRMED",reviewedBy:"founder"});
+  const active = await service.recordsByType("RIGHTS_INCIDENT",1,["PENDING","UNDER_REVIEW"]);
+  assert.deepEqual(active.map(i=>i.incidentId),[pending.incidentId]);
+  const archives = await service.recordsByType("RIGHTS_INCIDENT",1,["REJECTED","RESOLVED"]);
+  assert.deepEqual(archives.map(i=>i.incidentId),[rejected.incidentId]);
+  const followup = await service.recordsByType("RIGHTS_INCIDENT",1,["CONFIRMED"]);
+  assert.deepEqual(followup.map(i=>i.incidentId),[confirmed.incidentId]);
+  const reviewed=await service.getIncident(rejected.incidentId);
+  assert.equal(reviewed.status,"REJECTED");
+});
