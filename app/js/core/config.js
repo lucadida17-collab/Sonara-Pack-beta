@@ -1,3 +1,89 @@
+/* REVIEW TEST : interface Pré-V1 réelle, visite sans compte jusqu'au 25/12 à midi.
+   Aucun identifiant de compte ni jeton réel n'est créé ou envoyé. */
+(() => {
+  const HOST = "sonarapack-test.netlify.app";
+  const API = "https://sonara-pack-beta-1.onrender.com";
+  const UNTIL = Date.parse("2026-12-25T12:00:00+01:00");
+  if (location.hostname.toLowerCase() !== HOST) return;
+  const readProfile = () => { try { return JSON.parse(localStorage.getItem("sonaraProfile") || "null"); } catch { return null; } };
+  const existing = readProfile();
+  if (Date.now() >= UNTIL) {
+    if (existing?.testReview === true) {
+      localStorage.removeItem("sonaraProfile");
+      localStorage.removeItem("sonaraProfileCreated");
+      sessionStorage.removeItem("sonaraTestVisit");
+    }
+    return;
+  }
+  if (localStorage.getItem("sonaraSessionToken") || sessionStorage.getItem("sonaraSessionToken")) return;
+  const path = location.pathname;
+  if (/\/(?:founder|admin)(?:[-/]|$)/i.test(path)) return;
+  const selected = new URLSearchParams(location.search).get("review");
+  const isArtistPage = /^\/app\/pages\/creator\//.test(path);
+  const role = selected === "artist" || (selected !== "creator" && (isArtistPage || sessionStorage.getItem("sonaraTestVisit") === "artist")) ? "artist" : "creator";
+  sessionStorage.setItem("sonaraTestVisit", role);
+  const id = "test-visit-" + role;
+  const profile = Object.freeze({id,accountId:id,userId:id,rootUserId:id,role:role === "artist" ? "both" : "user",status:"approved",artistStatus:"approved",pseudo:role === "artist" ? "Artiste TEST" : "Créateur TEST",name:role === "artist" ? "Artiste TEST" : "Créateur TEST",mail:id+"@example.invalid",downloadedPacks:[],downloadedTracks:[],downloadedResources:[],testReview:true,lastSeenHomeAnnouncement:"PRE_V1_1",lastSeenCreatorAnnouncement:"PRE_V1_1"});
+  localStorage.setItem("sonaraProfile",JSON.stringify(profile));
+  localStorage.setItem("sonaraProfileCreated","true");
+  for (const key of ["sonaraLanguageChoice","sonaraLanguageChoiceV1","sonaraLanguageChoiceV2"]) localStorage.setItem(key,"1");
+  localStorage.setItem("sonaraLanguage","fr");
+  window.SonaraTestVisit = Object.freeze({profile,until:UNTIL,role});
+  if (/^\/(?:index\.html)?$/.test(path) || /^\/app\/pages\/auth\//.test(path)) {
+    location.replace(role === "artist" ? "/app/pages/creator/dashboard.html?review=artist" : "/home.html?review=creator");
+    return;
+  }
+  const realFetch = window.fetch.bind(window);
+  const json = (body,status=200) => Promise.resolve(new Response(JSON.stringify(body),{status,headers:{"Content-Type":"application/json"}}));
+  let catalogue;
+  const safeCatalogue = async () => {
+    if (!catalogue) catalogue = realFetch(API+"/api/public/catalog/index",{credentials:"omit",cache:"no-store"}).then(async response => {
+      if (!response.ok) throw Error("Catalogue TEST indisponible");
+      const data = await response.json();
+      if (data.environment !== "test" || !Array.isArray(data.packs)) throw Error("Catalogue non TEST");
+      return data.packs.filter(p => p && p.id && p.contentType === "audio").map(p => ({
+        ...p,status:"approved",coverPack:API+"/api/media/cover/"+encodeURIComponent(p.id),artistProfile:{pseudo:p.artist,biography:p.artistBiography,imageProfile:p.artistAvatar},tracks:(p.tracks||[]).map(t=>({...t,audioName:t.previewAudioUrl || t.audioName || "",previewStart:0,previewAnalysisVersion:1,previewDuration:Math.min(30,Number(t.previewDuration)||30)}))
+      }));
+    }).catch(error => { catalogue = null; throw error; });
+    return catalogue;
+  };
+  window.fetch = async (input,init={}) => {
+    const raw = typeof input === "string" || input instanceof URL ? input : input?.url;
+    const url = new URL(raw,location.href);
+    const method = String(init.method || input?.method || "GET").toUpperCase();
+    if (url.origin !== API) return realFetch(input,init);
+    if (Date.now() >= UNTIL) return json({success:false,message:"Visite TEST terminée."},403);
+    const p = url.pathname;
+    if (!["GET","HEAD"].includes(method)) return json({success:false,code:"TEST_VISIT_READ_ONLY",message:"Visite temporaire TEST : aucune publication, inscription, transaction ou modification enregistrée."},403);
+    if (p === "/api/health") return json({ok:true,environment:"test"});
+    if (p === "/api/commercial-mode") return json({environment:"test",mode:"PRE_V1",paymentsActive:false,bankAccessible:false,stripeEnabled:false,checkoutEnabled:false,freeAcquisitionEnabled:true,bankRequiredForPackCreation:false,paymentRequired:false});
+    if (p === "/api/v2-mode") return json({environment:"test",enabled:false,phase:"PREPARATION",syncEnabled:false,storeEnabled:false});
+    if (p === "/api/profile/"+id) return json(profile);
+    if (p === "/api/appeals/decisions/"+id) return json({items:[]});
+    if (p === "/api/profile/"+id+"/announcements") return json({lastSeenHomeAnnouncement:"PRE_V1_1",lastSeenCreatorAnnouncement:"PRE_V1_1"});
+    if (p === "/api/creator/packs/"+id) return json({packs:[],stats:{packCount:0,revenue:0}});
+    if (p === "/api/creator/missions/"+id) return json({missions:[],dynamicEngineEnabled:false});
+    if (/^\/api\/users\/test-visit-(?:creator|artist)$/.test(p)) return json(profile);
+    if (p === "/api/auto-playlists") return json({playlists:[]});
+    if (p === "/api/packs") {
+      try { let packs = await safeCatalogue(); const requested=url.searchParams.get("packId"); if(requested) packs=packs.filter(pack=>String(pack.id)===requested); return json(packs); }
+      catch { return json([],503); }
+    }
+    if (/^\/api\/public\/catalog\//.test(p) || /^\/api\/media\/(?:preview|cover)\//.test(p)) return realFetch(url.href,{method,credentials:"omit",cache:"no-store"});
+    return json({success:false,code:"TEST_VISIT_READ_ONLY",message:"Cette opération est réservée aux comptes authentifiés."},403);
+  };
+  document.addEventListener("DOMContentLoaded",() => {
+    const bar=document.createElement("nav");
+    bar.setAttribute("aria-label","Navigation temporaire TEST");
+    bar.style.cssText="position:fixed;bottom:8px;right:8px;z-index:2147483640;padding:7px 10px;background:#0b1730;color:white;border:1px solid #6cc9ed;border-radius:12px;display:flex;gap:12px;align-items:center;font:12px/1.3 system-ui";
+    const label=document.createElement("span"); label.textContent="TEST · Visite en lecture seule"; bar.append(label);
+    for(const [text,href] of [["Créateur","/home.html?review=creator"],["Artiste","/app/pages/creator/dashboard.html?review=artist"]]){const a=document.createElement("a");a.textContent=text;a.href=href;a.style.color="#93e9ff";bar.append(a);}
+    document.body.append(bar);
+  },{once:true});
+  // Les onglets déjà ouverts cessent également la visite à l'heure prévue.
+  setTimeout(()=>location.reload(),Math.max(1,UNTIL-Date.now()));
+})();
+
 const SONARA_VERSION = "Pre V1.50.31";
 
 window.SONARA_VERSION =

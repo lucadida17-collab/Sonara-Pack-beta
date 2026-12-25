@@ -31,13 +31,15 @@ exports.handler = async (event) => {
         `Sitemap: ${pageOrigin(event)}/sitemap.xml`,
         "",
       ].join("\n")
-    : "User-agent: *\nDisallow: /\n";
+    : Date.now() < Date.parse("2026-12-25T12:00:00+01:00") && pageOrigin(event) === "https://sonarapack-test.netlify.app"
+      ? "User-agent: *\nDisallow: /\nAllow: /$\nAllow: /home.html\nAllow: /index.html\nAllow: /app/\nAllow: /assets/\nAllow: /catalog/\nDisallow: /app/pages/system/\nDisallow: /app/pages/account/\nDisallow: /backend/\nDisallow: /data/\n"
+      : "User-agent: *\nDisallow: /\n";
 
   return {
     statusCode: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=300, s-maxage=900",
+      "Cache-Control": main ? "public, max-age=300, s-maxage=900" : "no-store",
     },
     body,
   };

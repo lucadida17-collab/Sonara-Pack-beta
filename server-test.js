@@ -107,6 +107,8 @@ const {
   getPublicArtistRewards,
   getPioneerBadge,
 } = require("./backend/features/pre-v1/artist-rewards");
+const {reviewActive,testReviewGate}=require("./backend/config/test-review-window");
+if(reviewActive()){process.env.V1_LANCEMENT="false";process.env.V2_LANCEMENT="false";}
 const commercialPolicy = createCommercialPolicy({ environment: "test" });
 const v2Policy = createV2Policy({ environment: "test" });
 
@@ -119,6 +121,7 @@ const v2Policy = createV2Policy({ environment: "test" });
 process.env.NODE_ENV = process.env.NODE_ENV || "test";
 
 const mongoDatabaseName = process.env.MONGO_DB_NAME || "sonara_test";
+if(reviewActive() && (!/^sonara[-_]test$/i.test(mongoDatabaseName) || process.env.R2_BUCKET_NAME !== "sonara-pack-test")) throw new Error("Visite TEST refusée : base ou stockage non isolés.");
 
 const Stripe = require("stripe");
 const stripeSecretKey = String(process.env.STRIPE_SECRET_KEY || "").trim();
@@ -415,6 +418,7 @@ connectDB();
 
 const app = express();
 installDataProtection(app, { environment: "test" });
+app.use(testReviewGate);
 
 const founderFinance = registerFounderFinance({
   app,
@@ -492,6 +496,34 @@ app.use(
     ],
   }),
 );
+
+// Visite TEST : uniquement des extraits de packs approuvés et leurs pochettes.
+// Aucune URL de morceau intégral, aucun jeton de lecture, aucune pièce privée.
+if (reviewActive()) {
+  const {createPrivateMedia,isPublicImageKey}=require("./backend/security/private-media");
+  const approvedAudio = {status:"approved",moderationHidden:{$ne:true}};
+  const reviewMedia=createPrivateMedia({
+    readPacks:async()=>packsCollection.find(approvedAudio).toArray(),
+    readPack:async(id)=>packsCollection.findOne({...approvedAudio,id:String(id)}),
+    getInput:async(key,target)=>downloadPackR2File(key,target),
+    getAuthenticated:async()=>null,getAccountById:async()=>null,
+    sendOriginal:async(_key,_req,res)=>res.status(403).end()
+  });
+  reviewMedia.mount(app);
+  app.get("/api/media/cover/:packId",async(req,res)=>{
+    try{
+      const pack=await packsCollection.findOne({...approvedAudio,id:String(req.params.packId)},{projection:{coverPack:1}});
+      const key=normalizePackR2Key(pack?.coverPack);
+      if(!key||!isPublicImageKey(key))return res.status(404).end();
+      const result=await r2.send(new GetObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}));
+      if(!/^image\/(?:png|jpeg|webp|gif|avif)$/i.test(String(result.ContentType||"")))return res.status(404).end();
+      res.setHeader("Content-Type",result.ContentType);
+      res.setHeader("Cache-Control","private, no-store");
+      return result.Body.pipe(res);
+    }catch{return res.status(404).end();}
+  });
+}
+
 app.get("/api/commercial-mode", (_req, res) => {
   res.status(200).json(commercialPolicy.publicState());
 });
