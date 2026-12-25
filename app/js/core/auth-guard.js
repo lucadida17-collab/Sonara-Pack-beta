@@ -660,6 +660,7 @@ function isArtistAccessRemoved(profile) {
 async function verifySonaraSession(options = {}) {
   const mode = String(options.mode || getSonaraAuthMode()).toLowerCase();
   const redirectOnFailure = options.redirectOnFailure ?? (mode === "required");
+  if (window.SonaraMainDemo) return {ok:true,mode,profile:window.SonaraMainDemo.profile};
 
   const storedProfile = getStoredSonaraProfile();
   const storedAccountId = String(

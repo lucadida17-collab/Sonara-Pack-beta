@@ -494,6 +494,7 @@
   }
 
   async function show({ audience = "user", profile: explicitProfile = null, delay = 650 } = {}) {
+    if (window.SonaraMainDemo) return false;
     const announcement = ANNOUNCEMENTS[audience];
     if (!announcement) return false;
 
