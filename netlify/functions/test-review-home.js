@@ -1,0 +1,1 @@
+const {handlerForView}=require("./test-review-html"); exports.handler = event => handlerForView(event,"home");

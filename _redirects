@@ -1,12 +1,12 @@
 # TEST temporaire — contenu public prérendu HTML avant toute exécution de JS
-/ /.netlify/functions/test-review-html?review_view=entry 200!
-/index.html /.netlify/functions/test-review-html?review_view=entry 200!
-/home.html /.netlify/functions/test-review-html?review_view=home 200!
-/app/pages/catalog/pack.html /.netlify/functions/test-review-html?review_view=pack 200!
-/app/pages/catalog/library.html /.netlify/functions/test-review-html?review_view=library 200!
-/app/pages/catalog/download.html /.netlify/functions/test-review-html?review_view=download 200!
-/app/pages/creator/dashboard.html /.netlify/functions/test-review-html?review_view=artist 200!
-/app/pages/creator/packs/create-pack.html /.netlify/functions/test-review-html?review_view=create 200!
+/ /.netlify/functions/test-review-html 200!
+/index.html /.netlify/functions/test-review-html 200!
+/home.html /.netlify/functions/test-review-home 200!
+/app/pages/catalog/pack.html /.netlify/functions/test-review-pack 200!
+/app/pages/catalog/library.html /.netlify/functions/test-review-library 200!
+/app/pages/catalog/download.html /.netlify/functions/test-review-download 200!
+/app/pages/creator/dashboard.html /.netlify/functions/test-review-artist 200!
+/app/pages/creator/packs/create-pack.html /.netlify/functions/test-review-create 200!
 # Guides publics et documentation interne
 /guides/stripe-artistes /index.html 404!
 /app/pages/guides/stripe-artistes.html /index.html 404!

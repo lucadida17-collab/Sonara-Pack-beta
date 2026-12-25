@@ -42,13 +42,13 @@ function active(event,now=Date.now()) {
 }
 function render(view,packs,error=false) {
   const content=staticSection(packs,error);
-  if(view==="entry") return '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Sonara Pack — Pré-V1 TEST</title><style>body{margin:0;background:#0b1528}'+style+'</style></head><body>'+content+'<script>location.replace(new URLSearchParams(location.search).get("review")==="artist"?"/app/pages/creator/dashboard.html?review=artist":"/home.html?review=creator");</script></body></html>';
+  if(view==="entry") return '<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Sonara Pack — Pré-V1 TEST</title><style>body{margin:0;background:#0b1528}'+style+'</style></head><body>'+content+'<script>if(location.pathname==="/"||location.pathname==="/index.html"){location.replace(new URLSearchParams(location.search).get("review")==="artist"?"/app/pages/creator/dashboard.html?review=artist":"/home.html?review=creator");}</script></body></html>';
   const template=templates[view]||templates.entry;
   return template.replace(/<\/head>/i,'<style>'+style+'</style><script>document.documentElement.classList.add("sonara-review-js");</script></head>').replace(/<body([^>]*)>/i,(_match,attrs)=>'<body'+( /\bclass\s*=\s*["']/i.test(attrs)?attrs.replace(/(\bclass\s*=\s*["'])([^"']*)/i,'$1$2 sonara-review-static-host'):attrs+' class="sonara-review-static-host"')+'>'+content);
 }
 const headers={"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store, max-age=0","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff"};
-exports.handler=async(event)=>{
-  const view=String(event.queryStringParameters?.review_view||"entry");
+async function handlerForView(event,view){
+  view=String(view||"entry");
   if(!Object.hasOwn(templates,view))return {statusCode:404,headers,body:"Page non disponible."};
   if(!active(event))return {statusCode:200,headers,body:templates[view]};
   if(event.httpMethod && !["GET","HEAD"].includes(event.httpMethod))return {statusCode:405,headers,body:"Méthode non autorisée."};
@@ -59,6 +59,6 @@ exports.handler=async(event)=>{
     return {statusCode:200,headers,body:render(view,packs)};
   }catch{return {statusCode:503,headers,body:render(view,[],true)};}
 };
-exports.active=active;
+exports.handlerForView=handlerForView; exports.handler=(event)=>handlerForView(event,"entry"); exports.active=active;
 exports.render=render;
 exports.sanitizeCatalogue=sanitizeCatalogue;
