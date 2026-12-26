@@ -411,6 +411,8 @@ const usersCollection = db.collection("users");
 const packsCollection = db.collection("packs");
 
 const moderationRightsReports = db.collection("moderation_rights_reports");
+const automaticPackModeration = require("./backend/features/moderation/automatic-pack-moderation");
+const autoModerationEnabled=()=>String(process.env.SONARA_AUTO_PACK_MODERATION_ENABLED||"true").toLowerCase()==="true";
 const mainRightsAnalysis = require("./backend/features/moderation/rights-production-service").createProductionRightsService({
   scope:"MAIN",
   async readEvidence(key,expected,limit){
@@ -1554,6 +1556,15 @@ async function validatePendingPackRequest(req) {
   delete pack.description;
   delete pack.rightsCheckup;
   delete pack.moderationSimulation;
+  delete pack.automaticModeration;
+  delete pack.moderatedAt;
+  delete pack.moderatedBy;
+  delete pack.wasPublished;
+  delete pack.publishedAt;
+  delete pack.rejectedAt;
+  delete pack.rejectionReason;
+  delete pack.rejectionForfeitedAt;
+  delete pack.moderationHidden;
 
   const title = String(pack.title || "").trim();
   const artistId = String(pack.artistId || "").trim();
@@ -5132,6 +5143,7 @@ app.patch(
           ? "republish"
           : "publish";
         updates.submittedAt = now;
+        updates.automaticModeration = null;
       }
 
       const unset = { description: "" };
@@ -5179,6 +5191,7 @@ app.patch(
             notificationError,
           );
         }
+        await queueAutomaticPack(publicPack).catch(error=>console.error("Auto modération: mise en file impossible",error.message));
       }
 
       return res.json({
@@ -5317,6 +5330,7 @@ app.post("/api/creator/packs/bulk", async (req, res) => {
         submissionType: action,
         submittedAt: now,
         updatedAt: now,
+        automaticModeration: null,
         ...(action === "republish" ? { republishedAt: now } : {}),
       };
 
@@ -5361,6 +5375,7 @@ app.post("/api/creator/packs/bulk", async (req, res) => {
             notificationError,
           );
         }
+        await queueAutomaticPack({...pack,...updates}).catch(error=>console.error("Auto modération: mise en file impossible",error.message));
       }
 
       return res.json({
@@ -6140,6 +6155,7 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       );
     }
 
+    await queueAutomaticPack(storedPack).catch(error=>console.error("Auto modération: mise en file impossible",error.message));
     return res.status(201).json({
       success: true,
       persisted: true,
@@ -8161,6 +8177,7 @@ async function createModerationDecisionNotice({
   resourceId = null,
   reason,
   initialDecision = "rejected",
+  automaticDecisionId = null,
 }) {
   const target = await findRootAndAccountById(String(accountId || ""));
   if (!target?.account) return null;
@@ -8169,8 +8186,8 @@ async function createModerationDecisionNotice({
   const safeReason = String(
     reason || "La demande ne respecte pas les critères de validation Sonara.",
   ).trim();
-  const record = {
-    id: `decision_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
+  let record = {
+    id: automaticDecisionId ? `decision_auto_${automaticDecisionId}` : `decision_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`,
     appealId: null,
     recordType: "decision_notice",
     appealSubmitted: false,
@@ -8209,19 +8226,26 @@ async function createModerationDecisionNotice({
         decision: String(initialDecision || "rejected"),
         reason: safeReason,
         createdAt: now,
-        source: "founder",
+        source: automaticDecisionId ? "sonara_auto" : "founder",
       },
     ],
   };
 
-  await moderationAppealsCollection.insertOne(record);
+  if(automaticDecisionId){
+    // Deterministic Mongo _id prevents duplicate appeal records during worker retries.
+    await moderationAppealsCollection.updateOne({_id:record.id},{$setOnInsert:record},{upsert:true});
+    record=await moderationAppealsCollection.findOne({_id:record.id});
+    if(!record)throw Error("Decision notice not persisted");
+    const previous=target.account.moderationNotice;
+    if(previous?.id===record.id||Date.parse(previous?.createdAt||0)>Date.parse(record.createdAt)||record.initialNoticeRead===true)return record;
+  }else await moderationAppealsCollection.insertOne(record);
   target.account.moderationNotice = {
     id: record.id,
     type: "moderation_decision",
     decisionType: record.decisionType,
     resourceId: record.resourceId,
     reason: record.initialReason,
-    createdAt: now,
+    createdAt: record.createdAt,
     read: false,
   };
   await saveAccountState(target.rootUser, target.account);
@@ -8877,12 +8901,13 @@ app.get(
       .sort({ createdAt: -1 })
       .toArray();
 
-    const packs = items.map(({ _id, ...pack }) => ({
-      ...pack,
-      license: normalizePackLicense(pack.license),
-      licenseSummary: licenseModerationSummary(pack),
-      rightsCheckup: mainRightsAnalysis.get(pack),
-    }));
+    const packs = items.map(({ _id, ...pack }) => {
+      const report=mainRightsAnalysis.get(pack);
+      const automatic=pack.automaticModeration?.state==="review"?pack.automaticModeration:null;
+      return {...pack,license:normalizePackLicense(pack.license),licenseSummary:licenseModerationSummary(pack),
+        rightsCheckup: automatic?{...report,checks:[...(report.checks||[]),{id:"automatic_escalation",label:"Dossier transmis à Founder",status:"review_required",detail:automatic.reason}]}:report,
+        automaticModeration:automatic};
+    });
     res.json({ success: true, items: packs, packs });
   },
 );
@@ -11014,6 +11039,67 @@ app.delete("/api/founder/feedback/:id", requireFounderKey, async (req, res) => {
   await deleteFeedbackAttachmentsBestEffort(feedback.attachments);
   res.json({ success: true, message: "Feedback supprimé." });
 });
+
+// Only new or explicitly resubmitted packs are eligible. No existing approved catalogue is scanned.
+async function queueAutomaticPack(pack){
+  if(!autoModerationEnabled()||!pack?.submittedAt)return;
+  const marker=automaticPackModeration.newAutomaticSubmission(pack.submittedAt);
+  await packsCollection.updateOne({id:pack.id,status:"pending",submittedAt:pack.submittedAt,moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}},{$set:{automaticModeration:marker}});
+  mainRightsAnalysis.enqueue(pack);
+}
+let automaticWorkerRunning=false;
+async function runAutomaticPackModeration(){
+  if(!databaseReady||!autoModerationEnabled()||automaticWorkerRunning)return;
+  automaticWorkerRunning=true;
+  try{
+    const pending=await packsCollection.find({status:"pending","automaticModeration.state":"queued","automaticModeration.version":automaticPackModeration.VERSION,"humanModeration.state":"pending",moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}}).sort({"automaticModeration.queuedAt":1}).limit(8).toArray();
+    for(const pack of pending){
+      try{
+        const report=mainRightsAnalysis.get(pack);
+        const expired=Date.now()-Date.parse(pack.automaticModeration.queuedAt)>15*60*1000;
+        if(["analysis_pending","queue_full"].includes(report.state)&&!expired)continue;
+        const owner=await findRootAndAccountById(String(pack.artistId||""));
+        const outcome=expired?automaticPackModeration.review("TIMEOUT","Analyse non terminée : contrôle Founder."):
+          !owner?.account||!isCreatorAccountActive(owner.account)?automaticPackModeration.review("ARTIST_ACCOUNT","Compte artiste à examiner."):
+          automaticPackModeration.decideAutomaticPack(pack,report,[owner.account.artistname,owner.account.artistName,owner.account.pseudo]);
+        const patch=automaticPackModeration.decisionPatch(pack,outcome);
+        // CAS: never overwrite a manual decision, submission, licence change or audio edit.
+        await packsCollection.updateOne(automaticPackModeration.snapshotFilter(pack),patch);
+      }catch(error){console.error("Auto modération: dossier laissé à Founder",error.message);}
+    }
+    const effects=await packsCollection.find({"automaticModeration.effectsPending":true,"automaticModeration.version":automaticPackModeration.VERSION,status:{$in:["approved","rejected"]}}).sort({"automaticModeration.decidedAt":1}).limit(8).toArray();
+    for(const pack of effects){
+      const decision=pack.automaticModeration;
+      try{
+        // Manual override or a new decision invalidates old effects.
+        const filter={_id:pack._id,status:decision.state,moderatedAt:decision.decidedAt,moderatedBy:"sonara_auto","automaticModeration.id":decision.id,"automaticModeration.effectsPending":true};
+        if(!await packsCollection.findOne(filter,{projection:{_id:1}})){
+          await packsCollection.updateOne({_id:pack._id,"automaticModeration.id":decision.id},{$set:{"automaticModeration.effectsPending":false}});
+          continue;
+        }
+        if(pack.status==="approved"){
+          const existing=await licenseEvidenceCollection.findOne({uniqueKey:`publication:${String(pack.id).slice(0,180)}:${decision.decidedAt}`});
+          if(!existing)await licenseProtection.recordPublication({artistId:pack.artistId,pack,publishedAt:decision.decidedAt});
+          if(app.locals.seoRadar){const url=`${String(frontUrl||"").replace(/\/+$/,"")}/catalog/packs/${encodeURIComponent(pack.id)}`;await app.locals.seoRadar.registerPublishedUrls([url]).catch(()=>{});}
+        }else{
+          const notice=await createModerationDecisionNotice({accountId:pack.artistId,decisionType:"pack_rejection",resourceId:pack.id,reason:decision.reason,initialDecision:"rejected",automaticDecisionId:decision.id});
+          if(!notice)throw Error("Notice destinataire indisponible");
+        }
+        await founderNotificationsCollection.deleteMany({type:"pack",entityId:pack.id,createdAt:{$lte:decision.decidedAt}});
+        await packsCollection.updateOne({_id:pack._id,status:pack.status,moderatedAt:decision.decidedAt,"automaticModeration.id":decision.id},{$set:{"automaticModeration.effectsPending":false}});
+      }catch(error){console.error("Auto modération: suivi de décision à reprendre",error.message);}
+    }
+  }finally{automaticWorkerRunning=false;}
+}
+app.get("/api/founder/moderation/automatic",requireFounderKey,async(_req,res)=>{
+  res.setHeader("Cache-Control","private, no-store, max-age=0");
+  try{
+    const items=await packsCollection.find({"automaticModeration.version":automaticPackModeration.VERSION},{projection:{_id:0,id:1,title:1,artistId:1,status:1,automaticModeration:1}}).sort({"automaticModeration.queuedAt":-1}).limit(100).toArray();
+    res.json({success:true,enabled:autoModerationEnabled(),items});
+  }catch{res.status(503).json({success:false,message:"Historique automatique indisponible."});}
+});
+const automaticPackTimer=setInterval(()=>runAutomaticPackModeration().catch(error=>console.error("Auto modération: contrôle indisponible",error.message)),15000);
+automaticPackTimer.unref?.();
 
 app.listen(PORT, () => {
   console.log(`

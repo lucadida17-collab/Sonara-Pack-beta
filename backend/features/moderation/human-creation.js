@@ -156,6 +156,7 @@ function publicPackWithoutPrivateEvidence(pack = {}) {
   delete clone.content_id_attestation_record;
   delete clone.creationEvidence;
   delete clone.rightsCheckup;
+  delete clone.automaticModeration;
   delete clone.moderationSimulation;
   delete clone.creationEvidenceKinds;
   delete clone.creationProcess;

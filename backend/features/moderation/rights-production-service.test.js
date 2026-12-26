@@ -36,6 +36,6 @@ test("report is restricted to Founder route and private collection",()=>{
  const source=fs.readFileSync(path.resolve(__dirname,"../../../server.js"),"utf8");
  assert.match(source,/db\.collection\("moderation_rights_reports"\)/);
  assert.match(source,/"\/api\/founder\/moderation\/packs",\s*requireFounderKey,/);
- assert.equal((source.match(/rightsCheckup: mainRightsAnalysis\.get/g)||[]).length,1);
+ assert.equal((source.match(/const report=mainRightsAnalysis\.get\(pack\)/g)||[]).length,2);
  assert.match(source,/mainRightsAnalysis\.enqueue\(storedPack\)/);
 });

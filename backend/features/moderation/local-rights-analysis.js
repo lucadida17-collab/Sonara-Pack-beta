@@ -40,7 +40,10 @@ function interpretEvidence(text,pack,kind){
  const artist=compare(fieldLines(text,/^\s*(?:artiste|artist|interpr[eè]te)\s*[:：-]\s*(.+)$/i),names,text);
  const status=kind.startsWith("content_id")?contentStatus(text):"not_applicable";
  const explicitAuthorization=kind==="rights_authorization"&&/\b(?:autorise|autorisation|licence|permission|authorized|authorised|license)\b/.test(normal(text));
- return {title,artist,status,explicitAuthorization,matchedTracks:titles.filter(x=>normal(x).length>=3&&(" "+normal(text)+" ").includes(" "+normal(x)+" ")).length,totalTracks:titles.length};
+ const explicitStatus=(pattern)=>String(text).split(/\r?\n/).some(line=>pattern.test(normal(line)));
+ const explicitContentIdEnabled=kind.startsWith("content_id")&&explicitStatus(/^(?:content id|contentid) (?:active|actif|enabled|enrolled|inscrit|registered)$/);
+ const explicitContentIdDisabled=kind.startsWith("content_id")&&explicitStatus(/^(?:content id|contentid) (?:desactive|inactif|inactive|disabled|not enrolled|non inscrit|not registered|opted out)$/);
+ return {title,artist,status,explicitAuthorization,explicitContentIdEnabled,explicitContentIdDisabled,matchedTracks:titles.filter(x=>normal(x).length>=3&&(" "+normal(text)+" ").includes(" "+normal(x)+" ")).length,totalTracks:titles.length};
 }
 async function extractLocalText(evidenceDir,entry,format){
  const key=String(entry?.storageKey||"");
