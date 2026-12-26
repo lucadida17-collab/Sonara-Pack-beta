@@ -294,3 +294,16 @@ test("sixième étape séparée : licence seule puis dossier des droits avant pu
  assert.match(rights,/Justificatif privé de création \(facultatif\)/);
  assert.match(rights,/Envoyer à la modération/);
 });
+
+test("musique inédite : interface masque le justificatif Content ID et autorise l’envoi",()=>{
+ const vm=require("node:vm");const src=fs.readFileSync("app/js/creator/packs/create-pack.js","utf8");
+ const funcs=src.slice(src.indexOf("function privateEvidenceEntries()"),src.indexOf("function renderRights()"));const validation=src.slice(src.indexOf("function validateEverything()"),src.indexOf("function validateImageFile("));
+ const packData={identity:{title:"Test",categorie:"cinematic",creatorUsage:"cinematic_emotion",coverFile:{}},tracks:[{title:"Test",isFree:true,audioFile:{},rightsInfo:{status:"controlled",management:"none"}}],globalIsFree:true,license:{name:"Licence"},rightsDeclarationAccepted:true,creatorAttestation:true,contentIdAttestation:true,contentIdProofMethod:"studio",contentIdEvidenceFiles:[],creationEvidenceFiles:[],rightsEvidenceFiles:[],creationProcess:{humanCreationConfirmed:true}};
+ const contentProof={hidden:false};const help={textContent:""};const field={value:""};const status={textContent:""};
+ const selector={value:"studio"};const form={elements:{rightsDeclarationAccepted:{checked:true},contentIdProofMethod:selector},querySelector(q){return ({"#creator-pack-attestation":{checked:true},"#creator-content-id-attestation":{checked:true},"[data-content-id-proof-help]":help,"[data-conditional-content-id-proof]":contentProof,"[data-rights-document=\"contentId\"]":field,"[data-rights-document-status=\"contentId\"]":status})[q]||null;}};
+ const c=vm.createContext({packData,form,syncTrackRightsForm(){},syncHumanCreationForm(){},normalizeDraftTrackRightsInfo:r=>r,isAudioContent:()=>true,creatorPackUsages:{cinematic_emotion:"test"},createPackV2StoreEnabled:false,createPackLocalV1Review:false,getEffectiveTrackCover:()=>({})});
+ vm.runInContext(funcs+validation+"\nsyncRightsStep(form)",c);assert.equal(contentProof.hidden,true);assert.match(help.textContent,/Aucun justificatif/);assert.equal(vm.runInContext("validateEverything().valid",c),true);assert.equal(vm.runInContext("privateEvidenceEntries().length",c),0);
+ selector.value="distributor";vm.runInContext("syncRightsStep(form)",c);assert.equal(contentProof.hidden,false);assert.equal(vm.runInContext("validateEverything().valid",c),false);packData.contentIdEvidenceFiles=[{name:"preuve.pdf"}];assert.equal(vm.runInContext("validateEverything().valid",c),true);assert.equal(vm.runInContext("privateEvidenceEntries()[0].kind",c),"content_id_distributor");
+ selector.value="studio";vm.runInContext("syncRightsStep(form)",c);assert.equal(contentProof.hidden,true);assert.equal(packData.contentIdEvidenceFiles.length,0);assert.equal(vm.runInContext("validateEverything().valid",c),true);
+ packData.tracks[0].rightsInfo={status:"third_party",management:"none",kinds:["samples"],permissionsConfirmed:true};assert.equal(vm.runInContext("validateEverything().valid",c),false);
+});

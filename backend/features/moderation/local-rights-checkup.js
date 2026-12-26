@@ -45,19 +45,23 @@ function buildLocalRightsCheckup(pack = {}, evidenceDir) {
   if(audio){
     add("content_id_declaration","Engagement Content ID",pack.content_id_attestation===true && !conflicts,"Vérifie la cohérence de la déclaration, pas l’inscription réelle.");
     const studio=validKind("content_id_studio"),distributor=validKind("content_id_distributor");
-    add("content_id_evidence","Justificatif Content ID",studio!==distributor,"Contrôle de présence, taille et signature PDF/image uniquement.");
+    const distribution=pack.creationProcess?.distributionStatus;
+    const noProof=distribution==="never_distributed"&&pack.content_id_attestation===true&&!conflicts&&!tracks.some(t=>t?.rightsInfo?.management==="distributor")&&!evidence.some(e=>["content_id_studio","content_id_distributor"].includes(e.kind));
+    if(noProof) checks.push({id:"content_id_evidence",label:"Justificatif Content ID",status:"not_applicable",detail:"Tracks déclarées jamais distribuées : aucun justificatif obligatoire ; absence de preuve indépendante, examen humain si nécessaire."});
+    else add("content_id_evidence","Justificatif Content ID",distribution==="distributed" ? distributor&&!studio : distribution==="never_distributed" ? studio&&!distributor : studio!==distributor,"Contrôle de présence, taille et signature PDF/image uniquement.");
   }
   if(thirdParty.length) add("third_party","Autorisation des droits tiers",validKind("rights_authorization") && thirdParty.every(t=>t.rightsInfo.permissionsConfirmed===true),"L’autorisation et son étendue doivent être vérifiées par un humain.");
-  add("files","Intégrité de base des pièces",evidence.length>0&&evidence.every(e=>["format_confirmed","present"].includes(e.status)),"Les fichiers existent et leur taille correspond ; aucun contenu n’est certifié.");
+  if(!evidence.length&&audio&&pack.creationProcess?.distributionStatus==="never_distributed"&&!thirdParty.length&&pack.content_id_attestation===true)checks.push({id:"files",label:"Intégrité de base des pièces",status:"not_applicable",detail:"Aucune pièce obligatoire pour ce dossier déclaré inédit."});
+  else add("files","Intégrité de base des pièces",evidence.length>0&&evidence.every(e=>["format_confirmed","present"].includes(e.status)),"Les fichiers existent et leur taille correspond ; aucun contenu n’est certifié.");
   if(conflicts) checks.push({id:"conflict",label:"Contradiction Content ID",status:"review_required",detail:"Une piste est déclarée sous gestion Content ID."});
-  return {version:1,engine:"local_technical",state:"technical_complete",generatedAt:new Date().toISOString(),technicalScore:Math.round(10*checks.filter(c=>c.status==="confirmed").length/checks.length*10)/10,confidenceScore:null,checks,evidence,externalResearch:{state:"not_performed",sources:[]},automaticDecision:false,limitations:["Le score technique mesure uniquement les éléments contrôlés, pas la fiabilité des droits.","Lecture du contenu, authenticité et recherche de correspondances non réalisées. Le moteur IA local reste à connecter.","La décision appartient à Founder."]};
+  return {version:1,engine:"local_technical",state:"technical_complete",generatedAt:new Date().toISOString(),technicalScore:Math.round(10*checks.filter(c=>c.status==="confirmed").length/checks.filter(c=>c.status!=="not_applicable").length*10)/10,confidenceScore:null,checks,evidence,externalResearch:{state:"not_performed",sources:[]},automaticDecision:false,limitations:["Le score technique mesure uniquement les éléments contrôlés, pas la fiabilité des droits.","Lecture du contenu, authenticité et recherche de correspondances non réalisées. Le moteur IA local reste à connecter.","La décision appartient à Founder."]};
 }
 function createLocalRightsCheckup(evidenceDir,options={}) {
   const reports=new Map(),queue=[];
   const analyze=options.analysisEnabled ? (options.analyze||require("./local-rights-analysis").analyzeRights) : null;
   let running=false;
   function key(pack) {
-    return crypto.createHash("sha256").update(JSON.stringify([pack.id,pack.title,pack.artist,pack.submittedAt,pack.updatedAt,pack.contentType,pack.rightsDeclarationAccepted,pack.creationProcess?.humanCreationConfirmed,pack.content_id_attestation,(Array.isArray(pack.tracks)?pack.tracks:[]).map(t=>[t?.title,t?.artist,t?.originalFileHash,t?.rightsInfo]),(Array.isArray(pack.creationEvidence)?pack.creationEvidence:[]).map(e=>[e?.id,e?.kind,e?.storageKey,e?.size,e?.originalName])])).digest("hex");
+    return crypto.createHash("sha256").update(JSON.stringify([pack.id,pack.title,pack.artist,pack.submittedAt,pack.updatedAt,pack.contentType,pack.rightsDeclarationAccepted,pack.creationProcess?.humanCreationConfirmed,pack.creationProcess?.distributionStatus,pack.content_id_attestation,(Array.isArray(pack.tracks)?pack.tracks:[]).map(t=>[t?.title,t?.artist,t?.originalFileHash,t?.rightsInfo]),(Array.isArray(pack.creationEvidence)?pack.creationEvidence:[]).map(e=>[e?.id,e?.kind,e?.storageKey,e?.size,e?.originalName])])).digest("hex");
   }
   function run(pack) {
     try {return buildLocalRightsCheckup(pack,evidenceDir);} catch {return {version:1,engine:"local_technical",state:"error",confidenceScore:null,automaticDecision:false,checks:[],evidence:[],externalResearch:{state:"not_performed",sources:[]},limitations:["Contrôle indisponible. Examiner le dossier manuellement."]};}

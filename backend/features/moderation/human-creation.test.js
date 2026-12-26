@@ -49,3 +49,19 @@ test('justificatifs : fichiers réels et catégories requises, pas de simple dé
   assert.equal(run(kinds,[files[0],files[1],doc(2,'preuve.pdf',0)]).code,'RIGHTS_EVIDENCE_INVALID');
   assert.equal(run(['project','rights_authorization'],files.slice(0,2),'midi').valid,true);
 });
+
+test("inédit jamais distribué : sans justificatif Content ID, déclaration obligatoire et droits tiers conservés",()=>{
+ const doc=(i)=>({fieldname:"creationEvidence_"+i,originalname:"preuve.pdf",size:50});
+ const p={contentType:"audio",creationProcess:human.normalizeCreationProcess({humanCreationConfirmed:true,distributionStatus:"never_distributed"}),content_id_attestation:true,creationEvidenceKinds:[],tracks:[{rightsInfo:{status:"controlled",management:"none"}}]};
+ assert.equal(p.creationProcess.distributionStatus,"never_distributed");
+ assert.equal(human.validateRightsEvidence(p,[]).valid,true);
+ assert.equal(human.validateRightsEvidence({...p,content_id_attestation:false},[]).code,"CONTENT_ID_DISTRIBUTION_CONFLICT");
+ assert.equal(human.validateRightsEvidence({...p,tracks:[{rightsInfo:{status:"third_party"}}]},[]).code,"RIGHTS_EVIDENCE_REQUIRED");
+ assert.equal(human.validateRightsEvidence({...p,tracks:[{rightsInfo:{management:"distributor"}}]},[]).code,"CONTENT_ID_DISTRIBUTION_CONFLICT");
+ assert.equal(human.validateRightsEvidence({...p,creationEvidenceKinds:["rights_authorization"],tracks:[{rightsInfo:{status:"third_party"}}]},[doc(0)]).valid,true);
+ const distributed={...p,creationProcess:{...p.creationProcess,distributionStatus:"distributed"}};
+ assert.equal(human.validateRightsEvidence(distributed,[]).code,"CONTENT_ID_EVIDENCE_REQUIRED");
+ assert.equal(human.validateRightsEvidence({...distributed,creationEvidenceKinds:["content_id_studio"]},[doc(0)]).code,"CONTENT_ID_EVIDENCE_REQUIRED");
+ assert.equal(human.validateRightsEvidence({...distributed,creationEvidenceKinds:["content_id_distributor"]},[doc(0)]).valid,true);
+ assert.equal(human.validateRightsEvidence({...p,creationProcess:{...p.creationProcess,distributionStatus:"invalid"}},[]).code,"CONTENT_ID_EVIDENCE_REQUIRED");
+});

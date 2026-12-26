@@ -26,6 +26,7 @@ function normalizeCreationProcess(input = {}) {
   return {
     declarationVersion: HUMAN_DECLARATION_VERSION,
     humanCreationConfirmed: input.humanCreationConfirmed === true,
+    distributionStatus: ["never_distributed","distributed"].includes(input.distributionStatus) ? input.distributionStatus : "",
     publicMetadataResearchConsent: input.publicMetadataResearchConsent === true,
     daw: text(input.daw, 100),
     instruments: list(input.instruments),
@@ -75,7 +76,13 @@ function validateRightsEvidence(pack = {}, files = []) {
   if(thirdPartyRights && !present.has("rights_authorization")) return fail("RIGHTS_EVIDENCE_REQUIRED","Ajoute le justificatif des droits tiers.");
   if(String(pack.contentType||"audio").toLowerCase()==="audio") {
     const studio=present.has("content_id_studio"), distributor=present.has("content_id_distributor");
-    if(studio===distributor) return fail("CONTENT_ID_EVIDENCE_REQUIRED","Choisis une situation et ajoute le justificatif Content ID correspondant.");
+    const distribution=pack.creationProcess?.distributionStatus;
+    if(distribution==="never_distributed"){
+      if(pack.content_id_attestation!==true || distributor || (Array.isArray(pack.tracks)&&pack.tracks.some(t=>["content_id","distributor"].includes(t?.rightsInfo?.management)))) return fail("CONTENT_ID_DISTRIBUTION_CONFLICT","Vérifie la déclaration de distribution et l’engagement Content ID pour toutes les tracks.");
+      // La déclaration suffit pour envoyer un pack inédit à la modération, sans attester ses droits.
+    }else if(distribution==="distributed"){
+      if(!distributor||studio)return fail("CONTENT_ID_EVIDENCE_REQUIRED","Ajoute le justificatif Content ID des tracks déjà distribuées.");
+    }else if(studio===distributor) return fail("CONTENT_ID_EVIDENCE_REQUIRED","Choisis une situation et ajoute le justificatif Content ID correspondant.");
   }
   return {valid:true};
 }

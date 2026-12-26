@@ -19,6 +19,7 @@ function decideAutomaticPack(pack,report,accountNames=[]){
   if(tracks.some(t=>t?.rightsInfo?.management==="content_id"))return {outcome:"rejected",code:"DECLARED_CONTENT_ID",reason:"La déclaration d’une track indique une gestion Content ID, incompatible avec les règles Sonara. Corrige-la ou conteste la décision."};
   const observations=report.documentAnalysis?.observations;
   const expected=(Array.isArray(pack.creationEvidence)?pack.creationEvidence:[]).filter(e=>CONTENT_PROOFS.has(e.kind)||e.kind==="rights_authorization");
+  if(pack.creationProcess?.distributionStatus==="never_distributed"&&!expected.length)return review("UNDISTRIBUTED_WITHOUT_PROOF","Tracks déclarées jamais distribuées : justificatif facultatif, déclaration non vérifiée indépendamment. Founder examine le dossier.");
   if(!Array.isArray(observations)||!expected.length||observations.length!==expected.length||observations.some(o=>o.state!=="readable"||!expected.some(e=>String(e.id)===String(o.id)&&e.kind===o.kind)||!Number.isInteger(o.pagesRead)||o.pagesRead<1||o.pagesRead!==o.totalPages))
     return review("DOCUMENT","Justificatifs manquants, ambigus ou lecture partielle.");
   const content=observations.filter(o=>CONTENT_PROOFS.has(o.kind));

@@ -35,3 +35,5 @@ test("server worker commits each outcome; concurrent manual decision wins and ex
  vm.createContext(context);await vm.runInContext(body+"\nrunAutomaticPackModeration()",context);
  assert.equal(goods.status,"approved");assert.equal(bad.status,"rejected");assert.equal(doubt.status,"pending");assert.equal(doubt.automaticModeration.state,"review");assert.equal(race.moderatedBy,"founder");assert.equal(old.status,"approved");assert.equal(previous.status,"pending");assert.deepEqual(calls,[["publication","good"],["notice","bad"]]);assert.equal(goods.automaticModeration.effectsPending,false);assert.equal(bad.automaticModeration.effectsPending,false);
 });
+
+test("inédit sans justificatif est recevable mais jamais approuvé automatiquement sur simple déclaration",async()=>{const p=pack();p.creationProcess.distributionStatus="never_distributed";p.creationEvidence=[];const r=await analyze(p,"");assert.equal(r.confidenceScore,null);const d=decide(p,r);assert.equal(d.outcome,"review");assert.equal(d.code,"UNDISTRIBUTED_WITHOUT_PROOF");});

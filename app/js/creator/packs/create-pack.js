@@ -2782,7 +2782,7 @@ function privateEvidenceEntries() {
   return [
     ...packData.creationEvidenceFiles.map(file => ({file, kind: inferCreationEvidenceKind(file)})),
     ...packData.rightsEvidenceFiles.map(file => ({file, kind:"rights_authorization"})),
-    ...packData.contentIdEvidenceFiles.map(file => ({file, kind:packData.contentIdProofMethod === "distributor" ? "content_id_distributor" : "content_id_studio"}))
+    ...((packData.contentIdProofMethod === "distributor" ? packData.contentIdEvidenceFiles : []).map(file => ({file, kind:"content_id_distributor"})))
   ];
 }
 
@@ -2806,8 +2806,10 @@ function syncRightsStep(form) {
   if (help) help.textContent = packData.contentIdProofMethod === "distributor"
     ? "Fournis une capture du distributeur indiquant Content ID désactivé pour chaque track, ou une confirmation de retrait. Les titres doivent être visibles."
     : packData.contentIdProofMethod === "studio"
-      ? "Fournis une capture des vérifications de droits de YouTube Studio sur une vidéo privée contenant les tracks du pack. Les titres et la date doivent être identifiables."
+      ? "Aucun justificatif Content ID n’est exigé si aucune track du pack n’a jamais été distribuée. Ta déclaration reste obligatoire."
       : "Choisis la situation correspondant à tes tracks.";
+  const contentProof = form.querySelector("[data-conditional-content-id-proof]");
+  if (contentProof) contentProof.hidden = packData.contentIdProofMethod !== "distributor";
   const rightsProof = form.querySelector("[data-conditional-rights-proof]");
   if (rightsProof) {
     rightsProof.hidden = !packData.tracks.some(track=>normalizeDraftTrackRightsInfo(track.rightsInfo).status==="third_party");
@@ -2848,11 +2850,11 @@ function renderRights() {
       <label class="create-evidence-label"><strong>Situation de distribution</strong>
         <select name="contentIdProofMethod" required>
           <option value="">Choisir une situation</option>
-          <option value="studio" ${packData.contentIdProofMethod === "studio" ? "selected" : ""}>Tracks jamais distribuées via un distributeur</option>
-          <option value="distributor" ${packData.contentIdProofMethod === "distributor" ? "selected" : ""}>Tracks déjà distribuées</option>
+          <option value="studio" ${packData.contentIdProofMethod === "studio" ? "selected" : ""}>Aucune track n’a jamais été distribuée</option>
+          <option value="distributor" ${packData.contentIdProofMethod === "distributor" ? "selected" : ""}>Au moins une track déjà distribuée</option>
         </select></label>
         <p data-content-id-proof-help></p>
-        ${rightsDocumentInput("contentId", "Justificatif Content ID obligatoire", "Capture ou PDF daté lié aux tracks. Une preuve peut couvrir plusieurs tracks.")}
+        <div data-conditional-content-id-proof ${packData.contentIdProofMethod === "distributor" ? "" : "hidden"}>${rightsDocumentInput("contentId", "Justificatif Content ID obligatoire", "Capture ou PDF daté lié aux tracks déjà distribuées. Une preuve peut couvrir plusieurs tracks.")}</div>
         <p>En cas de revendication, le créateur pourra signaler le pack à la modération. Une fausse déclaration pourra entraîner une suspension du pack.</p></fieldset>` : ""}
           <section class="create-human-proof">
             <div class="create-human-proof-head">
@@ -3389,7 +3391,7 @@ function buildFinalPack() {
       updatedByAccountId: artistProfile.accountId || artistProfile.id || null
     },
     rightsDeclarationAccepted: packData.rightsDeclarationAccepted === true,
-    creationProcess: { ...packData.creationProcess, declaredAt: new Date().toISOString() },
+    creationProcess: { ...packData.creationProcess, distributionStatus: isAudioContent() ? (packData.contentIdProofMethod === "studio" ? "never_distributed" : packData.contentIdProofMethod === "distributor" ? "distributed" : "") : "", declaredAt: new Date().toISOString() },
     creationEvidenceKinds: privateEvidenceEntries().map(entry=>entry.kind),
     status: "pending",
     createdAt: new Date().toISOString()
@@ -3583,7 +3585,9 @@ function validateEverything() {
   if (isAudioContent()) {
     if (packData.creatorAttestation !== true) return rightsError("Confirme que le pack est conçu pour la création de contenu et sans tag vocal.");
     if (packData.contentIdAttestation !== true) return rightsError("Confirme la déclaration Content ID avant l’envoi.");
-    if (!["studio","distributor"].includes(packData.contentIdProofMethod) || !packData.contentIdEvidenceFiles.length) return rightsError("Choisis la situation de distribution et ajoute le justificatif Content ID.");
+    if (!["studio","distributor"].includes(packData.contentIdProofMethod)) return rightsError("Choisis la situation de distribution.");
+    if (packData.contentIdProofMethod === "distributor" && !packData.contentIdEvidenceFiles.length) return rightsError("Ajoute le justificatif Content ID des tracks déjà distribuées.");
+    if (packData.contentIdProofMethod === "studio" && packData.tracks.some(track=>normalizeDraftTrackRightsInfo(track.rightsInfo).management==="distributor")) return rightsError("Une track est déclarée sous gestion d’un distributeur. Choisis la situation correspondante.");
     const invalidRights=packData.tracks.findIndex(track=>{
       const rights=normalizeDraftTrackRightsInfo(track.rightsInfo);
       return rights.management==="content_id" || (rights.status==="third_party" && (!rights.kinds.length || rights.permissionsConfirmed!==true));
