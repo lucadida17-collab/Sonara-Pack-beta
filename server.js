@@ -11052,6 +11052,12 @@ async function runAutomaticPackModeration(){
   if(!databaseReady||!autoModerationEnabled()||automaticWorkerRunning)return;
   automaticWorkerRunning=true;
   try{
+    // Reconsider only existing pending packs escalated solely for missing distribution proof.
+    const previousUndistributed=await packsCollection.find({status:"pending","automaticModeration.state":"review","automaticModeration.code":"UNDISTRIBUTED_WITHOUT_PROOF","automaticModeration.version":automaticPackModeration.VERSION,"creationProcess.distributionStatus":"never_distributed","humanModeration.state":"pending",moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}}).sort({"automaticModeration.queuedAt":1}).limit(8).toArray();
+    for(const pack of previousUndistributed){
+      const filter={...automaticPackModeration.snapshotFilter(pack),"automaticModeration.state":"review","automaticModeration.code":"UNDISTRIBUTED_WITHOUT_PROOF","creationProcess.distributionStatus":"never_distributed"};
+      await packsCollection.updateOne(filter,{$set:{automaticModeration:automaticPackModeration.newAutomaticSubmission(pack.submittedAt)}});
+    }
     const pending=await packsCollection.find({status:"pending","automaticModeration.state":"queued","automaticModeration.version":automaticPackModeration.VERSION,"humanModeration.state":"pending",moderationHidden:{$ne:true},rejectionForfeitedAt:{$exists:false}}).sort({"automaticModeration.queuedAt":1}).limit(8).toArray();
     for(const pack of pending){
       try{

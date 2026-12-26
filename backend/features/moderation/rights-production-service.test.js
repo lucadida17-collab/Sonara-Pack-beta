@@ -39,3 +39,5 @@ test("report is restricted to Founder route and private collection",()=>{
  assert.equal((source.match(/const report=mainRightsAnalysis\.get\(pack\)/g)||[]).length,2);
  assert.match(source,/mainRightsAnalysis\.enqueue\(storedPack\)/);
 });
+
+test("inédit : aucune lecture du justificatif Content ID facultatif",async()=>{let reads=0,extracts=0;const p={...pack,creationProcess:{humanCreationConfirmed:true,distributionStatus:"never_distributed"}};const service=createProductionRightsService({readEvidence:async()=>{reads++;return proof;},findCatalogue:async()=>[],extract:async()=>{extracts++;return{text,pagesRead:1,totalPages:1};},publicSearch:async()=>({state:"not_authorized",sources:[]})});const result=await service.analyze(p);assert.equal(reads,0);assert.equal(extracts,0);assert.equal(result.confidenceScore,null);assert.equal(result.technicalScore,10);assert.equal(result.documentAnalysis.observations.length,0);});
