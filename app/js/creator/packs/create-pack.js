@@ -516,6 +516,7 @@ function hydratePackData(saved) {
   packData.rightsDeclarationAccepted = Boolean(saved.rightsDeclarationAccepted);
   packData.creationProcess = {
     humanCreationConfirmed: Boolean(saved.creationProcess?.humanCreationConfirmed),
+    publicMetadataResearchConsent: saved.creationProcess?.publicMetadataResearchConsent === true,
     daw: String(saved.creationProcess?.daw || ""),
     instruments: Array.isArray(saved.creationProcess?.instruments) ? saved.creationProcess.instruments : [],
     plugins: Array.isArray(saved.creationProcess?.plugins) ? saved.creationProcess.plugins : [],
@@ -2513,6 +2514,7 @@ function syncHumanCreationForm(form) {
   const aiUsed = Boolean(form.elements.aiAssistanceUsed?.checked);
   packData.creationProcess = {
     humanCreationConfirmed: Boolean(form.elements.humanCreationConfirmed?.checked),
+    publicMetadataResearchConsent: Boolean(form.elements.publicMetadataResearchConsent?.checked),
     daw: String(form.elements.creationDaw?.value || "").trim(),
     instruments: splitCreationList(form.elements.creationInstruments?.value),
     plugins: splitCreationList(form.elements.creationPlugins?.value),
@@ -2868,6 +2870,7 @@ function renderRights() {
               </span>
             </label>
 
+            <label class="create-license-credit"><input type="checkbox" name="publicMetadataResearchConsent" ${packData.creationProcess.publicMetadataResearchConsent ? "checked" : ""}><span><strong>Recherche publique de métadonnées (facultative)</strong><small>J’autorise Sonara à rechercher les titres et mon nom d’artiste dans MusicBrainz pour aider la modération. Aucun fichier audio, justificatif, identifiant de compte ou donnée de contact ne sera transmis. Le refus n’empêche pas l’envoi à la modération.</small></span></label>
             <div class="create-human-grid">
               <label><span>DAW utilisé</span><input name="creationDaw" maxlength="100" value="${escapeHtml(packData.creationProcess.daw || "")}" placeholder="FL Studio, Ableton Live…"></label>
               <label><span>Instruments utilisés</span><input name="creationInstruments" maxlength="900" value="${escapeHtml((packData.creationProcess.instruments || []).join(", "))}" placeholder="Piano, violon, batterie…"></label>

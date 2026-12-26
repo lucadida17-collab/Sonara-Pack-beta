@@ -63,21 +63,25 @@ test("republication refusée sans attestation et acceptée avec les métadonnée
   const draft = { ...pack, id: "p1", status: "draft", creator_attestation: false };
   let saved = 0;
   let notified = 0;
+  let checkups = 0;
   const route = localRoute('app.post("/api/creator/packs/bulk",', 'app.get("/api/packs/pending",', {
     packsPath: "fixtures", readJsonArray: () => [draft], writeJsonArray: () => saved++,
     isPackHiddenByModeration: () => false, creatorPackBelongsTo: () => true,
     commercialPolicy: { canAccessContentType: () => true }, isAudioCreatorCandidate: () => true,
     creatorPackWasPublished: () => false, deleteLocalPackNotifications: () => {},
     createLocalFounderNotification: () => notified++,
+    localRightsCheckup: { enqueue: () => checkups++ },
   });
   const body = { accountId:"artist-fixture", action:"publish", packIds:["p1"] };
   assert.equal((await route({ body })).code, 422);
   assert.equal(saved, 0);
+  assert.equal(checkups, 0);
   draft.creator_attestation = true;
   assert.equal((await route({ body })).code, 200);
   assert.equal(draft.status, "pending");
   assert.equal(saved, 1);
   assert.ok(notified <= 1);
+  assert.equal(checkups, 1);
 });
 
 test("le signalement de format est un ticket support relié au pack, pas un litige de droits", async () => {

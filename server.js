@@ -409,6 +409,34 @@ const db = client.db("sonara-pack-db");
 
 const usersCollection = db.collection("users");
 const packsCollection = db.collection("packs");
+
+const moderationRightsReports = db.collection("moderation_rights_reports");
+const mainRightsAnalysis = require("./backend/features/moderation/rights-production-service").createProductionRightsService({
+  scope:"MAIN",
+  async readEvidence(key,expected,limit){
+    const object=await r2.send(new GetObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}),{abortSignal:AbortSignal.timeout(15000)});
+    if(!object.Body||Number(object.ContentLength)!==expected||expected>limit){object.Body?.destroy?.();throw Error("Evidence size");}
+    const pieces=[];let size=0;
+    try{for await(const chunk of object.Body){size+=chunk.length;if(size>limit||size>expected)throw Error("Evidence size");pieces.push(Buffer.from(chunk));}}
+    finally{object.Body.destroy?.();}
+    if(size!==expected)throw Error("Evidence truncated");
+    return Buffer.concat(pieces,size);
+  },
+  async findCatalogue(pack){
+    const tracks=(Array.isArray(pack.tracks)?pack.tracks:[]).slice(0,20);
+    const hashes=tracks.map(t=>t.originalFileHash).filter(x=>/^[a-f0-9]{64}$/i.test(String(x||"")));
+    const titles=tracks.map(t=>String(t.title||"").trim().slice(0,120)).filter(x=>x.length>=4);
+    const esc=s=>s.replace(/[.*+?^\$\{\}()|[\]\\]/g,"\\$&");
+    const match=[];
+    if(hashes.length)match.push({"tracks.originalFileHash":{$in:hashes}});
+    if(titles.length)match.push({"tracks.title":{$in:titles.map(t=>new RegExp("^"+esc(t)+"$","i"))}});
+    if(!match.length)return [];
+    return packsCollection.find({id:{$ne:String(pack.id)},status:"approved",moderationHidden:{$ne:true},$or:match},{projection:{_id:0,id:1,status:1,artist:1,"tracks.title":1,"tracks.artist":1,"tracks.originalFileHash":1}}).limit(80).maxTimeMS(3000).toArray();
+  },
+  async loadReport(id){const x=await moderationRightsReports.findOne({id}).catch(()=>null);return x?.report||null;},
+  async saveReport(id,report){await moderationRightsReports.updateOne({id},{$set:{id,report,updatedAt:new Date()}},{upsert:true});}
+});
+
 const verificationSecurityCollection = db.collection("verification_security");
 const licenseEvidenceCollection = db.collection("license_evidence");
 const licenseProtection = createLicenseProtection({
@@ -1524,6 +1552,8 @@ async function validatePendingPackRequest(req) {
     delete pack.content_id_attestation_record;
   }
   delete pack.description;
+  delete pack.rightsCheckup;
+  delete pack.moderationSimulation;
 
   const title = String(pack.title || "").trim();
   const artistId = String(pack.artistId || "").trim();
@@ -5311,6 +5341,7 @@ app.post("/api/creator/packs/bulk", async (req, res) => {
       });
 
       for (const pack of owned) {
+        mainRightsAnalysis.enqueue({...pack,...updates});
         try {
           await createFounderNotification({
             type: "pack",
@@ -6074,6 +6105,7 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       { $set: { rightsDeclaration: rightsDeclarationSummary } },
     );
     storedPack.rightsDeclaration = rightsDeclarationSummary;
+    mainRightsAnalysis.enqueue(storedPack);
     await licenseProtection.audit("PACK_SUBMITTED", {
       userId:
         artistResult?.rootUser?.id ||
@@ -8839,6 +8871,7 @@ app.get(
   "/api/founder/moderation/packs",
   requireFounderKey,
   async (_req, res) => {
+    res.setHeader("Cache-Control","private, no-store, max-age=0");
     const items = await packsCollection
       .find({ status: "pending", rejectionForfeitedAt: {$exists:false} })
       .sort({ createdAt: -1 })
@@ -8848,10 +8881,29 @@ app.get(
       ...pack,
       license: normalizePackLicense(pack.license),
       licenseSummary: licenseModerationSummary(pack),
+      rightsCheckup: mainRightsAnalysis.get(pack),
     }));
     res.json({ success: true, items: packs, packs });
   },
 );
+
+
+app.get("/api/founder/moderation/packs/:id/evidence/:evidenceId", requireFounderKey, async(req,res)=>{
+  res.setHeader("Cache-Control","private, no-store, max-age=0");
+  res.setHeader("X-Content-Type-Options","nosniff");
+  try{
+    const pack=await packsCollection.findOne({id:String(req.params.id),status:"pending",moderationHidden:{$ne:true}},{projection:{creationEvidence:1}});
+    const evidence=(Array.isArray(pack?.creationEvidence)?pack.creationEvidence:[]).find(e=>String(e.id)===String(req.params.evidenceId));
+    const key=evidence?.storageKey;
+    if(!evidence||!require("./backend/features/moderation/rights-production-service").cleanKey(key))return res.status(404).json({success:false,message:"Justificatif introuvable."});
+    const size=Number(evidence.size)||0;
+    if(size<1||size>100*1024*1024)return res.status(413).json({success:false,message:"Taille du justificatif invalide."});
+    const object=await r2.send(new GetObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}),{abortSignal:AbortSignal.timeout(30000)});
+    if(!object.Body||Number(object.ContentLength)!==size){object.Body?.destroy?.();return res.status(404).json({success:false,message:"Justificatif indisponible."});}
+    res.setHeader("Content-Type","application/octet-stream");res.setHeader("Content-Length",String(size));res.setHeader("Content-Disposition",'attachment; filename="justificatif"');
+    await pipeline(object.Body,res);
+  }catch(error){if(!res.headersSent)res.status(502).json({success:false,message:"Lecture du justificatif impossible."});else res.destroy(error);}
+});
 
 app.get(
   "/api/founder/moderation/packs/:id/audio/:trackId",

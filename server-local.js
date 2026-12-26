@@ -70,6 +70,9 @@ const nodemailer = require("nodemailer");
 require("dotenv").config({
   path: path.resolve(__dirname, ".env.local"),
 });
+const localRightsCheckup = process.env.SONARA_LOCAL_RIGHTS_AI_ENABLED === "true"
+  ? require("./backend/features/moderation/local-rights-checkup").createLocalRightsCheckup(path.join(__dirname,"data","moderation-evidence"),{analysisEnabled:true,cataloguePath:path.join(__dirname,"data","pendingPacks.json")})
+  : null;
 const { createCommercialPolicy } = require("./backend/config/commercial-mode");
 const {
   checkLocalV1SaleEligibility,
@@ -4994,6 +4997,7 @@ app.post("/api/creator/packs/bulk", (req, res) => {
       writeJsonArray(packsPath, packs);
 
       targets.forEach((pack) => {
+        localRightsCheckup?.enqueue(pack);
         try {
           createLocalFounderNotification({
             type: "pack",
@@ -5710,6 +5714,7 @@ app.post("/api/packs/pending", handlePackUpload, async (req, res) => {
       packs[storedPackIndex] = storedPack;
       writeJsonArray(packsPath, packs);
     }
+    localRightsCheckup?.enqueue(storedPack);
     await licenseProtection.audit("PACK_SUBMITTED", {
       userId:
         packArtistRootUser?.id ||
@@ -8805,7 +8810,7 @@ app.get("/api/founder/moderation/packs", requireFounderKey, (_req, res) => {
     .filter((pack) => !pack.rejectionForfeitedAt && (pack.status === "pending" || (reviewEnabled && localLicenseReview.reviewForPack(pack))))
     .map((pack) => {
       const review = reviewEnabled ? localLicenseReview.reviewForPack(pack) : null;
-      return {...licenseScope.projectPack(pack, commercialPolicy), license: normalizePackLicense(pack.license), licenseSummary: licenseModerationSummary(review ? {...pack,license:review.license} : pack),
+      return {...licenseScope.projectPack(pack, commercialPolicy), license: normalizePackLicense(pack.license), licenseSummary: licenseModerationSummary(review ? {...pack,license:review.license} : pack), ...(localRightsCheckup ? {rightsCheckup:localRightsCheckup.get(pack)} : {}),
         ...(reviewEnabled ? {environment:"local", requiresLicenseReview:Boolean(review), licenseReview:review} : {})};
     });
 

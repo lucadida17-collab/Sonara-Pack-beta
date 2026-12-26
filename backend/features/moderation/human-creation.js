@@ -26,6 +26,7 @@ function normalizeCreationProcess(input = {}) {
   return {
     declarationVersion: HUMAN_DECLARATION_VERSION,
     humanCreationConfirmed: input.humanCreationConfirmed === true,
+    publicMetadataResearchConsent: input.publicMetadataResearchConsent === true,
     daw: text(input.daw, 100),
     instruments: list(input.instruments),
     plugins: list(input.plugins),
@@ -154,6 +155,8 @@ function publicPackWithoutPrivateEvidence(pack = {}) {
   const clone = { ...pack };
   delete clone.content_id_attestation_record;
   delete clone.creationEvidence;
+  delete clone.rightsCheckup;
+  delete clone.moderationSimulation;
   delete clone.creationEvidenceKinds;
   delete clone.creationProcess;
   delete clone.humanModeration;
