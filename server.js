@@ -10,7 +10,7 @@ const {
 } = require("./backend/security/account-security");
 const { installApiHardening } = require("./backend/security/api-hardening");
 const { createPrivateMedia } = require("./backend/security/private-media");
-const { createMainPreviewSigner, createMainFullSigner } = require("./backend/security/sonara-audio-main");
+const { createMainPreviewSigner, createMainFullSigner, createMainMediaEdge, zipKeyAllowed } = require("./backend/security/sonara-audio-main");
 const {
   registerArtistLegalIdentityRoutes,
   artistLegalSummary,
@@ -796,7 +796,11 @@ async function chooseMainFullAudioKey(source, hash) {
     return source;
   } finally { clearTimeout(timer); fullListeningHeadsInFlight--; }
 }
+const mainMediaEdge = createMainMediaEdge();
+const edgePreviewSigner = mainMediaEdge && createMainPreviewSigner();
+const edgeFullSigner = mainMediaEdge && createMainFullSigner();
 const mediaSafety = createPrivateMedia({
+  edgeRedirects: !!mainMediaEdge,
   signPreview: createMainPreviewSigner(),
   signFull: createMainFullSigner(),
   chooseFullKey: chooseMainFullAudioKey,
@@ -817,6 +821,17 @@ const mediaSafety = createPrivateMedia({
   savePreparedFull: async (hash, file) =>
     uploadLocalFileToR2(file, `derived/listening-v1/${hash}.mp3`, "audio/mpeg"),
   sendPreparedPreview: async (hash, req, res) => {
+    if (edgePreviewSigner && !req.headers.origin) {
+      try {
+        await r2.send(new HeadObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:`derived/previews-v2/${hash}.mp3`}));
+        res.setHeader("Cache-Control","private, no-store");
+        res.redirect(307,edgePreviewSigner(hash));
+        return true;
+      } catch(error) {
+        if (![ "NoSuchKey","NotFound","NoSuchBucket" ].includes(error.name) && error.$metadata?.httpStatusCode !== 404) throw error;
+        return false;
+      }
+    }
     let object;
     try {
       object = await r2.send(new GetObjectCommand({
@@ -837,6 +852,18 @@ const mediaSafety = createPrivateMedia({
     return true;
   },
   sendPreparedFull: async (hash, req, res) => {
+    if (edgeFullSigner && req.sonaraEdgeFullAllowed && !req.headers.origin) {
+      try {
+        const key=`derived/listening-v1/${hash}.mp3`;
+        await r2.send(new HeadObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}));
+        res.setHeader("Cache-Control","private, no-store");
+        res.redirect(307,edgeFullSigner(key));
+        return true;
+      } catch(error) {
+        if (![ "NoSuchKey","NotFound","NoSuchBucket" ].includes(error.name) && error.$metadata?.httpStatusCode !== 404) throw error;
+        return false;
+      }
+    }
     let object;
     try {
       object = await r2.send(new GetObjectCommand({
@@ -856,6 +883,11 @@ const mediaSafety = createPrivateMedia({
     return true;
   },
   sendOriginal: async (key, req, res) => {
+    const edgeUrl = edgeFullSigner && req.sonaraEdgeFullAllowed && !req.headers.origin ? edgeFullSigner(key) : "";
+    if (edgeUrl) {
+      res.setHeader("Cache-Control","private, no-store");
+      return res.redirect(307,edgeUrl);
+    }
     const object = await r2.send(
       new GetObjectCommand({
         Bucket: process.env.R2_BUCKET_NAME,
@@ -1023,6 +1055,17 @@ app.get(/^\/uploads\/(.+)$/, async (req, res) => {
       });
     }
 
+    const coverUrl=mainMediaEdge?.image(key);
+    if (coverUrl && !req.headers.range) {
+      try {
+        const metadata=await r2.send(new HeadObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}));
+        const mime=({png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",avif:"image/avif"})[key.split(".").pop().toLowerCase()];
+        if (mime && metadata.ContentType?.toLowerCase()===mime) {
+          res.setHeader("Cache-Control","public, max-age=120");
+          return res.redirect(307,coverUrl);
+        }
+      } catch(error) { /* preserve original proxy behavior for legacy artwork */ }
+    }
     const command = new GetObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,
       Key: key,
@@ -6549,10 +6592,18 @@ app.post("/api/downloads/prepare", async (req, res) => {
   }
 });
 
-app.get("/api/downloads/file/:token", async (req, res) => {
+app.head("/api/downloads/file/:token", (_req,res) => res.status(405).end());
+app.get("/api/downloads/file/:token", (req,res) => protectedMainDownload(req,res,false));
+app.post("/api/downloads/edge-redeem", (req,res) => protectedMainDownload(req,res,true));
+async function protectedMainDownload(req,res,edgeRedeem) {
+  res.setHeader("Cache-Control","private, no-store");
+  res.setHeader("Referrer-Policy","no-referrer");
+  const token=edgeRedeem ? req.body?.token : req.params.token;
+  if (edgeRedeem && !mainMediaEdge?.verifyRedeem(token,req.body?.exp,req.body?.sig)) return res.status(403).json({success:false});
+  if (typeof token!=="string" || !/^[a-f0-9]{64}$/.test(token)) return res.status(403).json({success:false});
   try {
     const inspected = await licenseProtection.inspectDownloadToken(
-      req.params.token,
+      token,
     );
     if (!inspected.ok) {
       const gone = ["DOWNLOAD_TOKEN_EXPIRED", "DOWNLOAD_TOKEN_USED"].includes(
@@ -6614,12 +6665,6 @@ app.get("/api/downloads/file/:token", async (req, res) => {
         .json({ success: false, message: "Fichier introuvable." });
     }
 
-    const object = await r2.send(
-      new GetObjectCommand({
-        Bucket: process.env.R2_BUCKET_NAME,
-        Key: key,
-      }),
-    );
     const safeName = receipt.resourceId
       ? String(item.originalName || item.title || "sonara-resource")
           .replace(/[\r\n\"]/g, "")
@@ -6629,6 +6674,40 @@ app.get("/api/downloads/file/:token", async (req, res) => {
             .replace(/[^a-z0-9._-]+/gi, "-")
             .slice(0, 100) || "sonara-pack"
         }.zip`;
+    // Existing URL and one-use receipt stay identical. Only audio ZIP delivery moves.
+    const edgeEligible = !receipt.resourceId && zipKeyAllowed(key);
+    if (edgeRedeem) {
+      if (!edgeEligible) return res.status(403).json({success:false});
+      const info=await r2.send(new HeadObjectCommand({Bucket:process.env.R2_BUCKET_NAME,Key:key}));
+      const size=Number(info.ContentLength);
+      if (!Number.isSafeInteger(size) || size<1) return res.status(404).json({success:false});
+      const consumed=await licenseProtection.consumeDownloadToken(token);
+      if (!consumed.ok) return res.status(410).json({success:false,code:consumed.code});
+      return res.json({key,name:safeName,size});
+    }
+    const edgeUrl=edgeEligible && mainMediaEdge?.download(token);
+    if (edgeUrl && !req.headers.origin && !req.headers.range) return res.redirect(307,edgeUrl);
+    const object = await r2.send(
+      new GetObjectCommand({
+        Bucket: process.env.R2_BUCKET_NAME,
+        Key: key,
+      }),
+    );
+    if (!object.Body || typeof object.Body.pipe !== "function")
+      throw new Error("Flux ZIP R2 introuvable.");
+    const consumed = await licenseProtection.consumeDownloadToken(
+      token,
+    );
+    if (!consumed.ok) {
+      object.Body.destroy?.();
+      return res
+        .status(410)
+        .json({
+          success: false,
+          code: consumed.code,
+          message: "Ce lien de téléchargement n’est plus valide.",
+        });
+    }
     res.setHeader(
       "Content-Type",
       object.ContentType ||
@@ -6640,20 +6719,7 @@ app.get("/api/downloads/file/:token", async (req, res) => {
     );
     if (object.ContentLength != null)
       res.setHeader("Content-Length", String(object.ContentLength));
-    if (!object.Body || typeof object.Body.pipe !== "function")
-      throw new Error("Flux ZIP R2 introuvable.");
-    const consumed = await licenseProtection.consumeDownloadToken(
-      req.params.token,
-    );
-    if (!consumed.ok)
-      return res
-        .status(410)
-        .json({
-          success: false,
-          code: consumed.code,
-          message: "Ce lien de téléchargement n’est plus valide.",
-        });
-    object.Body.pipe(res);
+    pipeMainAudio(object.Body,res);
   } catch (error) {
     console.error("Erreur téléchargement protégé R2 :", error);
     if (!res.headersSent)
@@ -6662,7 +6728,7 @@ app.get("/api/downloads/file/:token", async (req, res) => {
         .json({ success: false, message: "Téléchargement indisponible." });
     res.destroy(error);
   }
-});
+}
 
 async function fulfillPaidStripeCheckout(session) {
   if (!session || session.payment_status !== "paid") {

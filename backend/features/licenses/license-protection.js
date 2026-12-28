@@ -321,6 +321,23 @@ class EvidenceStore {
     return (await this.find(filter, { limit: 1 }))[0] || null;
   }
 
+  async consumeTokenAtomically(receipt, deliveredAt) {
+    const patch = {status:"DELIVERED", deliveredAt, accessCount:1};
+    if (this.collection) {
+      const match = await this.collection.updateOne({
+        id:receipt.id, tokenHash:receipt.tokenHash, recordType:"LICENSE_RECEIPT",
+        deliveredAt:null, tokenExpiresAt:{$gte:deliveredAt}
+      }, {$set:patch});
+      return match.modifiedCount === 1 ? {...receipt,...patch} : null;
+    }
+    const records=this.readLocal();
+    const index=records.findIndex(item => item.id===receipt.id && item.tokenHash===receipt.tokenHash);
+    if(index<0 || records[index].deliveredAt || String(records[index].tokenExpiresAt)<deliveredAt) return null;
+    records[index]={...records[index],...patch};
+    this.writeLocal(records);
+    return records[index];
+  }
+
   async updateById(id, patch = {}) {
     if (this.collection) {
       await this.collection.updateOne({ id }, { $set: patch });
@@ -668,11 +685,8 @@ function createLicenseProtection(options = {}) {
     const receipt = inspected.receipt;
 
     const deliveredAt = nowIso();
-    const next = await store.updateById(receipt.id, {
-      status: "DELIVERED",
-      deliveredAt,
-      accessCount: 1
-    });
+    const next = await store.consumeTokenAtomically(receipt, deliveredAt);
+    if (!next) return {ok:false, code:"DOWNLOAD_TOKEN_USED"};
     await audit("DOWNLOAD_DELIVERED", {
       userId: receipt.userId,
       accountId: receipt.accountId,

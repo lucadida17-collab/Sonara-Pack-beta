@@ -75,7 +75,7 @@ function preparedFullKey(source, track) {
 }
 function createPrivateMedia({
   readPacks, getInput, sendOriginal, getAuthenticated, getAccountById,
-  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview, signPreview, signFull, chooseFullKey
+  loadPreparedPreview, savePreparedPreview, sendPreparedFull, savePreparedFull, readPack, sendPreparedPreview, signPreview, signFull, chooseFullKey, edgeRedirects = false
 }) {
   const tickets = new Map();
   const previewCache = new Map();
@@ -159,7 +159,7 @@ function createPrivateMedia({
       const key=preparedPreviewKey(entry.source, entry.track);
       const now=Date.now();
       const cached=previewCache.get(key);
-      if (cached && cached.expiresAt > now && fs.existsSync(cached.file)) {
+      if (cached && cached.expiresAt > now && fs.existsSync(cached.file) && !edgeRedirects) {
         res.setHeader("Content-Type","audio/mpeg");res.setHeader("Cache-Control","private, no-store");
         return res.sendFile(cached.file);
       }
@@ -170,6 +170,10 @@ function createPrivateMedia({
           if (res.headersSent) throw err;
           console.warn("[MEDIA] Flux preview distant indisponible:",err.message);
         }
+      }
+      if (cached && cached.expiresAt > now && fs.existsSync(cached.file)) {
+        res.setHeader("Content-Type","audio/mpeg");res.setHeader("Cache-Control","private, no-store");
+        return res.sendFile(cached.file);
       }
       // Limit the maximum simultaneous CPU/IO-heavy ffmpeg conversions.
       if (!previewPending.has(key) && previewPending.size >= 4) {
@@ -193,9 +197,12 @@ function createPrivateMedia({
               await getInput(entry.source,input);
               await renderAudioPreview({inputPath:input,outputPath:output,start,duration});
               if (typeof savePreparedPreview === "function") {
-                // R2 upload must NOT delay the first audible byte.
-                void Promise.resolve().then(() => savePreparedPreview(key,output))
+                const persist = () => Promise.resolve().then(() => savePreparedPreview(key,output))
                   .catch(err => console.warn("[MEDIA] Cache preview distant non persistant:",err.message));
+                // MAIN edge: persist the small derivative before redirecting the first listener.
+                // Other environments retain the existing immediate local playback.
+                if (edgeRedirects && !req.headers?.origin) await persist();
+                else void persist();
               }
             }
             try{fs.rmSync(input,{force:true});}catch{}
@@ -215,6 +222,10 @@ function createPrivateMedia({
         previewPending.set(key,promise);
       }
       const file=await previewPending.get(key);
+      if (edgeRedirects && !req.headers?.origin && typeof sendPreparedPreview === "function") {
+        try {if (await sendPreparedPreview(key,req,res)) return;}
+        catch(err) {if (res.headersSent) throw err;}
+      }
       res.setHeader("Content-Type","audio/mpeg");res.setHeader("Cache-Control","private, no-store");
       return res.sendFile(file);
     } catch(err) {
@@ -240,6 +251,8 @@ function createPrivateMedia({
         return res.status(403).json({success:false,code:"MEDIA_ACCESS_REVOKED"});
       }
       if (!entry.source) return res.status(404).end();
+      // Only a ticket still bound to a valid authenticated session may leave Render.
+      req.sonaraEdgeFullAllowed=Boolean(ticket.sessionDigest);
       res.setHeader("Cache-Control","private, no-store");
 
       // Same -16 LUFS target as previews, but no fades on full songs.
@@ -248,7 +261,7 @@ function createPrivateMedia({
       const key=preparedFullKey(entry.source, entry.track);
       const now=Date.now();
       const cached=fullCache.get(key);
-      if (cached && cached.expiresAt>now && fs.existsSync(cached.file)) {
+      if (cached && cached.expiresAt>now && fs.existsSync(cached.file) && !edgeRedirects) {
         res.setHeader("Content-Type","audio/mpeg");
         return res.sendFile(cached.file,{acceptRanges:true});
       }
@@ -261,6 +274,10 @@ function createPrivateMedia({
           console.warn("[MEDIA] Lecture du cache normalisé indisponible:",err.message);
         }
         fullMisses.set(key,Date.now()+60_000);
+      }
+      if (cached && cached.expiresAt>now && fs.existsSync(cached.file)) {
+        res.setHeader("Content-Type","audio/mpeg");
+        return res.sendFile(cached.file,{acceptRanges:true});
       }
       if (!fullPending.has(key) && fullPending.size<1) {
         const task=(async()=>{
