@@ -1,9 +1,10 @@
 # Sonara Pack — public overview for AI assistants
 
-> Sonara Pack is a platform for discovering music tracks and packs licensed for creative projects. It serves video creators, filmmakers and game developers. Artists keep their rights and masters. Rights to use a track are defined by the applicable licence.
+> Sonara Pack is an open music marketplace where independent artists publish their own albums and music packs. Pre-V1 is free, with direct music licence sales and artist revenues planned for V1; neither is active now. Human composition is required and AI-generated music is not permitted. It serves video creators, filmmakers and game developers. Artists keep their rights and masters. Rights to use a track are defined by the applicable licence.
 
 - [Public overview in English](https://sonarapack.com/discover-en): What Sonara Pack does, for creators and artists, with clear current Pre-V1 boundaries.
 - [Présentation publique en français](https://sonarapack.com/discover): Présentation de Sonara Pack en français.
+- [Independent music marketplace (French)](https://sonarapack.com/marketplace-musicale-independante): concept, free current phase and planned artist sales.
 - [How it works](https://sonarapack.com/how-it-works): Public platform explanation.
 - [Music for creators](https://sonarapack.com/for-creators): Creative use cases.
 - [For artists](https://sonarapack.com/for-artists): Publishing on Sonara Pack.

@@ -218,6 +218,7 @@ function shell({ event, apiBase, head, markup, type }) {
     <section data-public-catalog-root>${markup}</section>
     <nav class="public-catalog-pillar-links" aria-label="Pages publiques Sonara Pack">
       <a href="/how-it-works">Comment ça marche</a>
+      <a href="/marketplace-musicale-independante">Marketplace musicale</a>
       <a href="/for-creators">Pour les créateurs</a>
       <a href="/for-artists">Pour les artistes</a>
       <a href="/licensing">Licences</a>

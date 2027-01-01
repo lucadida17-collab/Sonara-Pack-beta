@@ -17,7 +17,8 @@ const SEO_PILLAR_PAGES = Object.freeze([
   { path: "/for-creators", title: "Sonara Pack for Creators" },
   { path: "/for-artists", title: "Sonara Pack for Artists" },
   { path: "/licensing", title: "Sonara Pack Music Licensing" },
-  { path: "/pre-v1", title: "Sonara Pack Pre-V1" }
+  { path: "/pre-v1", title: "Sonara Pack Pre-V1" },
+  { path: "/marketplace-musicale-independante", title: "Sonara Pack — Marketplace musicale indépendante" }
 ]);
 
 const ORGANIC_SOURCES = Object.freeze([
