@@ -125,6 +125,13 @@ function normalizeLoginPhone(value) {
   return digits;
 }
 
+function navigateAfterSuccessfulAuth(profile) {
+  // Called only after the backend has accepted the account and session storage.
+  const target = getAccountRedirect(profile);
+  if (window.SonaraPortal) window.SonaraPortal.navigate(target, "auth");
+  else window.location.href = target;
+}
+
 function getAccountRedirect(profile = {}) {
   const status = String(profile.status || "").toLowerCase();
   const role = String(profile.role || "").toLowerCase();
@@ -1329,7 +1336,7 @@ betaEntrance.addEventListener("close", () => openBetaEntrance.focus({ preventScr
             formData,
             submitButton: document.querySelector(".create-profil-user"),
             onSuccess: (data) => {
-              window.location.href = getAccountRedirect(data.profile);
+              navigateAfterSuccessfulAuth(data.profile);
             }
           });
 
@@ -1503,7 +1510,7 @@ betaEntrance.addEventListener("close", () => openBetaEntrance.focus({ preventScr
                 return;
               }
 
-              window.location.href = getAccountRedirect(data.profile);
+              navigateAfterSuccessfulAuth(data.profile);
             }
           });
         });
@@ -1670,7 +1677,7 @@ betaEntrance.addEventListener("close", () => openBetaEntrance.focus({ preventScr
                 return;
               }
 
-              window.location.href = getAccountRedirect(data.profile);
+              navigateAfterSuccessfulAuth(data.profile);
             }
           });
 
@@ -2153,8 +2160,7 @@ Connectez-vous à votre compte Sonara Pack.
         target: "Connexion compte Sonara"
       });
 
-      window.location.href =
-        getAccountRedirect(connectedProfile);
+      navigateAfterSuccessfulAuth(connectedProfile);
     } catch (error) {
       if (error.code === "ACCOUNT_BANNED") {
         waitingForCode = false;

@@ -93,6 +93,9 @@
 /indexnow-key.txt       /.netlify/functions/seo-indexnow-key 200
 /sitemap-catalog.xml    /.netlify/functions/seo-sitemap 200
 
+# SONARA — sources 3D de production (non nécessaires au navigateur)
+/assets/3D/source/* /index.html 404!
+
 # SONARA — fichiers serveur / secrets jamais publiables par Netlify
 /.env                 /index.html 404!
 /.env.local           /index.html 404!

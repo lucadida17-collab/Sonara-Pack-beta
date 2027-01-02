@@ -207,6 +207,7 @@
   const welcome = byId("beta-welcome-notice");
   welcome.querySelector(".pre-v1-commercial-notice-close").addEventListener("click", () => welcome.close());
   welcome.addEventListener("close", () => byId("beta-title").focus({preventScroll:true}));
-  welcome.showModal();
+  if (window.SonaraPortal) window.SonaraPortal.afterArrival().then(() => { if (!welcome.open) welcome.showModal(); });
+  else welcome.showModal();
   loadDemo();
 })();

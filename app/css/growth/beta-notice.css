@@ -6,3 +6,11 @@
 .beta-welcome .pre-v1-commercial-notice-copy { color:#f8e3e7; }
 .beta-welcome .beta-welcome-history { font-weight:700; }
 .beta-welcome .pre-v1-commercial-notice-close:focus-visible { outline:2px solid #ffabb2; outline-offset:3px; }
+
+/* Bleu uniquement pour la bienvenue apres le portail. */
+#beta-welcome-notice .beta-welcome .pre-v1-commercial-notice-card { border-color:#4a9eff; background:radial-gradient(circle at 90% 0%, #163e78 0, transparent 56%), linear-gradient(145deg,#132845,#080f22); }
+#beta-welcome-notice .beta-welcome .pre-v1-commercial-notice-icon, #beta-welcome-notice .beta-welcome .pre-v1-commercial-notice-eyebrow { border-color:#6dbeff66; color:#a8d9ff; background:#378ef332; box-shadow:none; }
+#beta-welcome-notice .beta-welcome h2, #beta-welcome-notice .beta-welcome .beta-welcome-history { color:#93cbff; }
+#beta-welcome-notice .beta-welcome .pre-v1-commercial-notice-copy { color:#e6f2ff; }
+#beta-welcome-notice .beta-welcome .beta-welcome-history { font-weight:700; }
+#beta-welcome-notice .beta-welcome .pre-v1-commercial-notice-close:focus-visible { outline:2px solid #a8d9ff; outline-offset:3px; }
